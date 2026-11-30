@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `skills/manifest.yaml` `version` still read `3.3.0` at the `v3.3.1` tag, so the
+  `toolboxVersion` check reported a stale toolkit for projects that were on 3.3.1. Bumped to `3.3.1`.
+
 ## [3.3.1] - 2026-08-29
 
 ### `code-graph` — companion doc drift fix
