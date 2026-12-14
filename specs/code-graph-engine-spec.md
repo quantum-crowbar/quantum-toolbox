@@ -79,8 +79,8 @@ One SQLite file: `code_graph/code_graph.sqlite`, created with `node:sqlite`. Eve
 
 | Table | Key columns |
 |-------|-------------|
-| `repos` | `name`, `tags` (JSON array), `is_external`, `local_path`, `clone_url`, `commit_sha`, `engine_hash`, `extracted_at` |
-| `nodes` | `id`, `type`, `name`, `qualified_name`, `signature`, `location`, `repo`, `file_path`, `fan_in`, `fan_out`, `cyclomatic_complexity`, `is_entry_point`, `is_dead_code`, `extraction_method`, `tags`, `route_method`, `route_path`, `return_type` |
+| `repos` | `name`, `description`, `project`, `domains`, `tags` (JSON array), `is_external`, `local_path`, `browse_url`, `clone_url`, `language`, `commit_sha`, `engine_hash`, `extracted_at` |
+| `nodes` | `id`, `type`, `name`, `qualified_name`, `signature`, `location`, `repo`, `file_path`, `fan_in`, `fan_out`, `cyclomatic_complexity`, `is_entry_point`, `is_dead_code`, `extraction_method`, `tags`, `route_method`, `route_path` (`return_type` is added together with the cleanup pass) |
 | `edges` | `id`, `from_node`, `to_node`, `type`, `call_site`, `from_repo`, `to_repo`, `is_cross_repo`, `is_async`, `is_conditional`, `is_dynamic`, `resolution` |
 | `edges_suppressed` | all `edges` columns plus `suppressed_by`, `reason` (reversible record of cleanup) |
 | `edge_candidates` | ambiguous-call candidates (callee text plus candidate node ids) |
@@ -88,7 +88,8 @@ One SQLite file: `code_graph/code_graph.sqlite`, created with `node:sqlite`. Eve
 | `http_calls` | outbound HTTP call sites with literal or partial URLs |
 | `cross_repo_dependencies` | `from_repo`, `to_repo`, `via_package`, `file_count`, `sample_file`, `kind` |
 | `mechanism_edges` | `from_repo`, `to_repo`, `type`, `mechanism`, `evidence`, `location` |
-| `meta` | run metadata, scorecard and gaps |
+| `parse_coverage` | `repo`, `discovered`, `read_failed`, `parse_failed`, `with_syntax_errors`, `with_nodes` |
+| `meta` | `schemaVersion`, `engineHash`, `lastRunMode`, `lastRunAt`, `lastRunRepos` |
 
 Views: `vw_hot_nodes`, `vw_hot_nodes_fanout`, `vw_dead_code`, `vw_dead_code_strict`, `vw_complexity`, `vw_entry_points`, `vw_cross_repo`, `vw_entry_traces`, `vw_cycles`.
 

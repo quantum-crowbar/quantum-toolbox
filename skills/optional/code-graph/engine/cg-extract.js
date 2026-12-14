@@ -30,6 +30,8 @@ const path = require('node:path');
 const fs   = require('node:fs');
 const { tierOf } = require('./cg-confidence');
 const cgConfig = require('./lib/config');
+const { engineHash } = require('./lib/engine-hash');
+const { repoState, stateKey } = require('./lib/git');
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 const ROOT      = cgConfig.root;
@@ -212,7 +214,7 @@ function swiftRequestPath(call) {
 
 const TEST_DOUBLE_TYPE = /^(Test|Mock|Stub|Fake|Dummy|Failing|Unimplemented|Noop|Preview|Spy)|(Test|Mock|Stub|Fake|Dummy|Failing|Unimplemented|Noop|Preview|Spy|Spying|Spies|Doubles?)$/;
 
-// ─── Schema (unchanged from v1 — cg-reports.js depends on this shape) ───────
+// ─── Schema (v1) ──────────────────────────────────────────────────────────────────────
 const SCHEMA = `
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
@@ -290,18 +292,57 @@ CREATE TABLE http_calls (
   raw_text      TEXT
 );
 
--- Repository metadata from specs/repos.json
+-- Repository metadata from the registry (specs/repos.json) plus per-repo extraction state
 CREATE TABLE repos (
   name        TEXT PRIMARY KEY,
   description TEXT,
   project     TEXT,
   domains     TEXT,
+  tags        TEXT DEFAULT '[]',
   is_external INTEGER DEFAULT 0,
   local_path  TEXT,
   browse_url  TEXT,
-  clone_url   TEXT
+  clone_url   TEXT,
+  language    TEXT,
+  commit_sha  TEXT,
+  engine_hash TEXT,
+  extracted_at TEXT
+);
+
+-- Edges moved out of the edges table by the opt-in cleanup pass; never deleted, so a suppression is reversible.
+CREATE TABLE edges_suppressed (
+  id            INTEGER PRIMARY KEY,
+  from_node     TEXT NOT NULL,
+  to_node       TEXT NOT NULL,
+  type          TEXT,
+  call_site     TEXT,
+  from_repo     TEXT NOT NULL,
+  to_repo       TEXT NOT NULL,
+  is_cross_repo INTEGER,
+  is_async      INTEGER,
+  is_conditional INTEGER,
+  is_dynamic    INTEGER,
+  resolution    TEXT,
+  suppressed_by TEXT NOT NULL,
+  reason        TEXT NOT NULL
+);
+
+-- Per-repo parse coverage (every discovered file is either parsed or counted as a failure).
+CREATE TABLE parse_coverage (
+  repo             TEXT PRIMARY KEY,
+  discovered       INTEGER,
+  read_failed      INTEGER,
+  parse_failed     INTEGER,
+  with_syntax_errors INTEGER,
+  with_nodes       INTEGER
+);
+
+CREATE TABLE meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT
 );
 `;
+const SCHEMA_VERSION = '1';
 
 // ─── Generic helpers ─────────────────────────────────────────────────────────
 // node-tree-sitter throws "Invalid argument" for sources over 32768 chars unless bufferSize is set.
@@ -2541,6 +2582,30 @@ function preflightSizeEstimate() {
   return { fileCount, nodeEstimate, edgeEstimate, tier };
 }
 
+function parseArgs(argv) {
+  const out = { refresh: false, repos: null, allowDirty: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--refresh') out.refresh = true;
+    else if (a === '--allow-dirty') out.allowDirty = true;
+    else if (a === '--repo') out.repos = (argv[++i] || '').split(',').map(x => x.trim()).filter(Boolean);
+    else throw new Error(`Unknown argument: ${a}`);
+  }
+  if (out.repos && !out.refresh) throw new Error('--repo requires --refresh (a full run always covers every repo)');
+  return out;
+}
+
+// Deletes one repo's rows. Cross-repo rows (edges pointing at it) are rebuilt by cg-cross-repo.js.
+function purgeRepo(db, name, dropRepoRow) {
+  db.prepare('DELETE FROM edge_candidates WHERE from_node IN (SELECT id FROM nodes WHERE repo = ?)').run(name);
+  db.prepare('DELETE FROM edges WHERE from_repo = ?').run(name);
+  db.prepare('DELETE FROM unresolved_calls WHERE repo = ?').run(name);
+  db.prepare('DELETE FROM http_calls WHERE repo = ?').run(name);
+  db.prepare('DELETE FROM nodes WHERE repo = ?').run(name);
+  db.prepare('DELETE FROM parse_coverage WHERE repo = ?').run(name);
+  if (dropRepoRow) db.prepare('DELETE FROM repos WHERE name = ?').run(name);
+}
+
 // ─── Main ─────────────────────────────────────────────────────────────────────
 function main() {
   console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -2548,38 +2613,84 @@ function main() {
   console.log(`  Started: ${new Date().toISOString()}`);
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
+  const args = parseArgs(process.argv.slice(2));
+  const hash = engineHash();
+  const known = new Set(REPOS.map(r => r.name));
+  const registryNames = fs.existsSync(REPOS_JSON_PATH)
+    ? new Set(JSON.parse(fs.readFileSync(REPOS_JSON_PATH, 'utf-8')).repositories.map(r => r.name)) : new Set();
+  for (const n of args.repos || []) {
+    if (!known.has(n) && !registryNames.has(n)) throw new Error(`Unknown repo "${n}" (not in the registry)`);
+  }
+  const scoped = args.refresh ? REPOS.filter(r => (args.repos || []).includes(r.name)) : null;
+  const targets = scoped || REPOS;
+
+  // A tree with tracked edits cannot be described by its commit SHA, so refuse unless explicitly allowed.
+  const states = new Map(targets.map(r => [r.name, repoState(path.join(CODE_DIR, r.name))]));
+  const dirty = [...states].filter(([, st]) => st && st.dirty).map(([n]) => n);
+  if (dirty.length && !args.allowDirty) {
+    throw new Error(`Tracked local changes in: ${dirty.join(', ')}. Commit or stash them, or pass --allow-dirty.`);
+  }
+
   const preflight = preflightSizeEstimate();
 
   fs.mkdirSync(GRAPH_DIR, { recursive: true });
-  if (fs.existsSync(DB_PATH)) fs.unlinkSync(DB_PATH);
-  for (const ext of ['-wal', '-shm']) {
-    const f = DB_PATH + ext;
-    if (fs.existsSync(f)) fs.unlinkSync(f);
+  let db;
+  if (args.refresh) {
+    if (!fs.existsSync(DB_PATH)) throw new Error('No existing graph to refresh; run a full extraction first (without --refresh).');
+    db = new DatabaseSync(DB_PATH);
+    const row = db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get();
+    if (!row || row.v !== SCHEMA_VERSION) {
+      throw new Error(`Graph schema ${row ? row.v : 'unknown'} != engine schema ${SCHEMA_VERSION}; run a full extraction.`);
+    }
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-64000;');
+    // Edges added by cg-cross-repo.js are rebuilt by that pass; leaving them would skew fan_in/fan_out vs a full run.
+    db.exec("DELETE FROM edges WHERE type != 'call'");
+    // Repos that are no longer extracted (dropped from the registry, or no longer cloned) leave the graph.
+    for (const { repo } of db.prepare('SELECT DISTINCT repo FROM nodes').all()) {
+      if (!known.has(repo)) purgeRepo(db, repo, false);
+    }
+  } else {
+    if (fs.existsSync(DB_PATH)) fs.unlinkSync(DB_PATH);
+    for (const ext of ['-wal', '-shm']) {
+      const f = DB_PATH + ext;
+      if (fs.existsSync(f)) fs.unlinkSync(f);
+    }
+    db = new DatabaseSync(DB_PATH);
+    db.exec(SCHEMA);
   }
-
-  const db = new DatabaseSync(DB_PATH);
-  db.exec(SCHEMA);
+  const setMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
+  setMeta.run('schemaVersion', SCHEMA_VERSION);
 
   // Populate repos table from specs/repos.json
   const reposJsonPath = REPOS_JSON_PATH;
   if (fs.existsSync(reposJsonPath)) {
     const reposData = JSON.parse(fs.readFileSync(reposJsonPath, 'utf-8'));
     const insRepo = db.prepare(`INSERT INTO repos
-      (name, description, project, domains, is_external, local_path, browse_url, clone_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      (name, description, project, domains, tags, is_external, local_path, browse_url, clone_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET description=excluded.description, project=excluded.project,
+        domains=excluded.domains, tags=excluded.tags, is_external=excluded.is_external,
+        local_path=excluded.local_path, browse_url=excluded.browse_url, clone_url=excluded.clone_url`);
     for (const repo of reposData.repositories) {
       const domains = repo.domains || [];
       const isExternal = domains.includes('external') ? 1 : 0;
+      // Registry "domains" become domain:<x> tags ("external" stays bare); explicit "tags" pass through.
+      const tags = [...new Set([...(repo.tags || []), ...domains.map(d => (d === 'external' ? d : `domain:${d}`))])];
       insRepo.run(
         repo.name,
         repo.description || '',
         repo.project || '',
         JSON.stringify(domains),
+        JSON.stringify(tags),
         isExternal,
         repo.localPath || '',
         repo.browseUrl || '',
         repo.cloneUrl || ''
       );
+    }
+    if (args.refresh) {
+      const names = new Set(reposData.repositories.map(r => r.name));
+      for (const { name } of db.prepare('SELECT name FROM repos').all()) if (!names.has(name)) purgeRepo(db, name, true);
     }
     console.log(`  Loaded ${reposData.repositories.length} repos from ${path.relative(ROOT, reposJsonPath)}\n`);
   }
@@ -2616,21 +2727,48 @@ function main() {
   console.log(`\n  Database: ${path.relative(ROOT, DB_PATH)}\n  Extracting repos:\n`);
 
   const byLang = { ts: 0, java: 0, kotlin: 0, swift: 0, go: 0 };
-  for (const { name, lang } of REPOS) {
-    if (lang === 'java') { processJavaRepo(name, db, ins); byLang.java++; }
-    else if (lang === 'kotlin') { processKotlinRepo(name, db, ins); byLang.kotlin++; }
-    else if (lang === 'swift') { processSwiftRepo(name, db, ins); byLang.swift++; }
-    else if (lang === 'go') { processGoRepo(name, db, ins); byLang.go++; }
-    else { processTsRepo(name, db, ins); byLang.ts++; }
+  for (const { lang } of REPOS) byLang[lang === 'java' || lang === 'kotlin' || lang === 'swift' || lang === 'go' ? lang : 'ts']++;
+
+  const insCov = db.prepare(`INSERT OR REPLACE INTO parse_coverage
+    (repo, discovered, read_failed, parse_failed, with_syntax_errors, with_nodes) VALUES (?,?,?,?,?,?)`);
+  const updRepo = db.prepare('UPDATE repos SET language = ?, commit_sha = ?, engine_hash = ?, extracted_at = ? WHERE name = ?');
+  for (const { name, lang } of targets) {
+    if (args.refresh) purgeRepo(db, name, false);
+    if (lang === 'java') processJavaRepo(name, db, ins);
+    else if (lang === 'kotlin') processKotlinRepo(name, db, ins);
+    else if (lang === 'swift') processSwiftRepo(name, db, ins);
+    else if (lang === 'go') processGoRepo(name, db, ins);
+    else processTsRepo(name, db, ins);
+    const c = cov(name);
+    insCov.run(name, c.discovered, c.readFailed, c.parseFailed, c.withSyntaxErrors, c.withNodes);
+    updRepo.run(lang, stateKey(states.get(name)), hash, new Date().toISOString(), name);
   }
+  const noSource = [...registryNames].filter(n => !known.has(n) && fs.existsSync(path.join(CODE_DIR, n))
+    && (!args.refresh || (args.repos || []).includes(n)));
+  for (const name of noSource) {
+    updRepo.run(null, stateKey(repoState(path.join(CODE_DIR, name))), hash, new Date().toISOString(), name);
+  }
+  setMeta.run('engineHash', hash);
+  setMeta.run('lastRunMode', args.refresh ? 'refresh' : 'full');
+  setMeta.run('lastRunAt', new Date().toISOString());
+  setMeta.run('lastRunRepos', targets.map(r => r.name).join(','));
 
   // ── Post-processing ────────────────────────────────────────────────────────
   console.log('\n\n  ⟳  Computing fan_in / fan_out / dead code / views...');
 
   db.exec(`
+    DROP INDEX IF EXISTS idx_e_from;  DROP INDEX IF EXISTS idx_e_to;   DROP INDEX IF EXISTS idx_n_fan;
+    DROP INDEX IF EXISTS idx_n_dead;  DROP INDEX IF EXISTS idx_n_entry; DROP INDEX IF EXISTS idx_n_repo;
+    DROP INDEX IF EXISTS idx_n_comp;  DROP INDEX IF EXISTS idx_e_cross; DROP INDEX IF EXISTS idx_u_repo;
+    DROP INDEX IF EXISTS idx_u_reason;
+    DROP TABLE IF EXISTS vw_hot_nodes;  DROP TABLE IF EXISTS vw_hot_nodes_fanout; DROP TABLE IF EXISTS vw_dead_code;
+    DROP TABLE IF EXISTS vw_dead_code_strict; DROP TABLE IF EXISTS vw_complexity; DROP TABLE IF EXISTS vw_entry_points;
+    DROP TABLE IF EXISTS vw_cross_repo; DROP TABLE IF EXISTS vw_entry_traces; DROP TABLE IF EXISTS vw_cycles;
+
     CREATE INDEX idx_e_from   ON edges(from_node);
     CREATE INDEX idx_e_to     ON edges(to_node);
 
+    UPDATE nodes SET is_dead_code = 0;
     UPDATE nodes SET fan_in  = (SELECT COUNT(*) FROM edges WHERE to_node   = nodes.id);
     UPDATE nodes SET fan_out = (SELECT COUNT(*) FROM edges WHERE from_node = nodes.id);
     UPDATE nodes SET is_dead_code = 1 WHERE fan_in = 0 AND is_entry_point = 0 AND tags NOT LIKE '%"abstract"%' AND tags NOT LIKE '%"closure"%';
@@ -2875,7 +3013,11 @@ function main() {
     }
     s.ambiguousCalls = { total: Object.values(ambByLang).reduce((a, b) => a + b, 0), byLanguage: ambByLang };
   }
-  s.parseCoverage = Object.fromEntries([...parseCoverage.entries()].sort((a, b) => a[0].localeCompare(b[0])));
+  s.parseCoverage = Object.fromEntries(
+    db.prepare('SELECT * FROM parse_coverage ORDER BY repo').all().map(r => [r.repo, {
+      discovered: r.discovered, readFailed: r.read_failed, parseFailed: r.parse_failed,
+      withSyntaxErrors: r.with_syntax_errors, withNodes: r.with_nodes,
+    }]));
   {
     const tot = Object.values(s.parseCoverage).reduce((a, c) => ({
       discovered: a.discovered + c.discovered, readFailed: a.readFailed + c.readFailed,

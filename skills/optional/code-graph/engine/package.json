@@ -8,7 +8,9 @@
     "cg:extract": "node cg-extract.js",
     "cg:cross-repo": "node cg-cross-repo.js",
     "cg:reports": "node cg-reports.js",
-    "cg:all": "node cg-extract.js && node cg-cross-repo.js && node cg-reports.js"
+    "cg:all": "node cg-extract.js && node cg-cross-repo.js && node cg-reports.js",
+    "cg:refresh": "node cg-refresh.js",
+    "test": "node --test \"tests/*.test.js\""
   },
   "dependencies": {
     "tree-sitter": "^0.21.1",

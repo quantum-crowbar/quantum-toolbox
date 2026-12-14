@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+'use strict';
+/**
+ * Incremental driver: re-extracts only repos whose HEAD or the engine changed, then reruns the global passes.
+ *
+ *   node cg-refresh.js [--dry-run] [--allow-dirty] [--reports] [--full]
+ *
+ * A missing graph, a schema mismatch or --full runs a complete extraction instead.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+const cgConfig = require('./lib/config');
+const { engineHash } = require('./lib/engine-hash');
+const { repoState, stateKey } = require('./lib/git');
+
+const SCHEMA_VERSION = '1';
+const argv = process.argv.slice(2);
+const flag = name => argv.includes(name);
+for (const a of argv) {
+  if (!['--dry-run', '--allow-dirty', '--reports', '--full'].includes(a)) throw new Error(`Unknown argument: ${a}`);
+}
+
+function run(script, extra = []) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, script), ...extra], { stdio: 'inherit' });
+  if (r.status !== 0) {
+    console.error(`${script} failed (exit ${r.status})`);
+    process.exit(r.status || 1);
+  }
+}
+
+function plan() {
+  if (flag('--full') || !fs.existsSync(cgConfig.dbPath)) return { full: true, why: flag('--full') ? '--full' : 'no existing graph' };
+  const db = new DatabaseSync(cgConfig.dbPath, { readOnly: true });
+  try {
+    const meta = db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get();
+    if (!meta || meta.v !== SCHEMA_VERSION) return { full: true, why: `schema ${meta ? meta.v : 'unknown'} != ${SCHEMA_VERSION}` };
+
+    const hash = engineHash();
+    const stored = new Map(db.prepare('SELECT name, commit_sha, engine_hash FROM repos').all().map(r => [r.name, r]));
+    const registry = JSON.parse(fs.readFileSync(cgConfig.reposJsonPath, 'utf8')).repositories.map(r => r.name);
+    const cloned = registry.filter(n => fs.existsSync(path.join(cgConfig.codeDir, n)));
+
+    const stale = [];
+    for (const name of cloned) {
+      const row = stored.get(name);
+      const key = stateKey(repoState(path.join(cgConfig.codeDir, name)));
+      if (!row || row.engine_hash !== hash || row.commit_sha !== key) stale.push(name);
+    }
+    const removed = db.prepare('SELECT DISTINCT repo FROM nodes').all().map(r => r.repo).filter(n => !cloned.includes(n));
+    return { full: false, stale, removed };
+  } finally {
+    db.close();
+  }
+}
+
+const p = plan();
+if (p.full) {
+  console.log(`Full extraction (${p.why})`);
+  if (flag('--dry-run')) process.exit(0);
+  run('cg-extract.js', flag('--allow-dirty') ? ['--allow-dirty'] : []);
+} else {
+  console.log(`Stale: ${p.stale.length ? p.stale.join(', ') : 'none'}  |  Removed: ${p.removed.length ? p.removed.join(', ') : 'none'}`);
+  if (!p.stale.length && !p.removed.length) {
+    console.log('Graph is up to date.');
+    process.exit(0);
+  }
+  if (flag('--dry-run')) process.exit(0);
+  run('cg-extract.js', ['--refresh', '--repo', p.stale.join(','), ...(flag('--allow-dirty') ? ['--allow-dirty'] : [])]);
+}
+run('cg-cross-repo.js');
+if (flag('--reports')) run('cg-reports.js');

@@ -1,0 +1,115 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { makeMetarepo, run, openGraph } = require('./helpers');
+const fixtures = require('./fixtures');
+const { CONFIDENCE_TIER } = require('../cg-confidence');
+
+const REASONS = new Set(['external-package', 'missing-repo', 'dynamic', 'type-alias']);
+let m;
+let db;
+
+test.before(() => {
+  m = makeMetarepo(fixtures);
+  const r = run(m.root, 'cg-extract.js');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  db = openGraph(m.root);
+});
+test.after(() => { db.close(); m.cleanup(); });
+
+// Resolution labels of call edges from method `from` to method `to` within one repo.
+function resolutions(repo, from, to) {
+  return db.prepare(`
+    SELECT e.resolution r FROM edges e
+    JOIN nodes a ON a.id = e.from_node JOIN nodes b ON b.id = e.to_node
+    WHERE a.repo = ? AND a.name = ? AND b.name = ? AND e.type = 'call'`).all(repo, from, to).map(x => x.r);
+}
+
+test('schema v1 tables and metadata exist', () => {
+  const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name));
+  for (const t of ['nodes', 'edges', 'edges_suppressed', 'unresolved_calls', 'edge_candidates', 'http_calls',
+    'repos', 'parse_coverage', 'meta', 'vw_cycles', 'vw_entry_traces']) {
+    assert.ok(tables.has(t), `missing table ${t}`);
+  }
+  assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get().v, '1');
+  assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'lastRunMode'").get().v, 'full');
+});
+
+test('every supported language produces nodes', () => {
+  for (const repo of Object.keys(fixtures)) {
+    const n = db.prepare('SELECT COUNT(*) n FROM nodes WHERE repo = ?').get(repo).n;
+    assert.ok(n > 0, `${repo} produced no nodes`);
+  }
+});
+
+test('every edge carries a known resolution label', () => {
+  const labels = db.prepare('SELECT DISTINCT resolution r FROM edges').all().map(x => x.r);
+  assert.ok(labels.length > 0);
+  for (const l of labels) assert.ok(l in CONFIDENCE_TIER, `unknown resolution label: ${l}`);
+});
+
+test('unresolved calls use the closed reason enum', () => {
+  const reasons = db.prepare('SELECT DISTINCT reason r FROM unresolved_calls').all().map(x => x.r);
+  for (const r of reasons) assert.ok(REASONS.has(r), `reason outside the enum: ${r}`);
+});
+
+test('TypeScript: receiver-type and import resolution', () => {
+  assert.deepEqual(resolutions('tsApi', 'greet', 'decorate'), ['receiver-type']);
+  assert.deepEqual(resolutions('tsApi', 'greet', 'formatName'), ['import']);
+  assert.deepEqual(resolutions('tsApi', 'run', 'greet'), ['receiver-type']);
+});
+
+test('TypeScript: NestJS decorator marks an entry point with its route', () => {
+  const n = db.prepare("SELECT is_entry_point e, route_method m FROM nodes WHERE repo = 'tsApi' AND name = 'list'").get();
+  assert.equal(n.e, 1);
+  assert.equal(n.m, 'GET');
+});
+
+test('Java: receiver typing, same-class, Spring entry point', () => {
+  assert.deepEqual(resolutions('javaSvc', 'list', 'load'), ['receiver-type']);
+  assert.deepEqual(resolutions('javaSvc', 'load', 'format'), ['same-class']);
+  const n = db.prepare("SELECT is_entry_point e, route_path p FROM nodes WHERE repo = 'javaSvc' AND name = 'list'").get();
+  assert.equal(n.e, 1);
+  assert.equal(n.p, '/orders');
+});
+
+test('Kotlin: receiver typing and same-class resolution', () => {
+  assert.deepEqual(resolutions('kotlinApp', 'show', 'fetch'), ['receiver-type']);
+  assert.deepEqual(resolutions('kotlinApp', 'fetch', 'normalise'), ['same-class']);
+});
+
+test('Swift: receiver typing and same-class resolution', () => {
+  assert.deepEqual(resolutions('swiftApp', 'show', 'fetch'), ['receiver-type']);
+  assert.deepEqual(resolutions('swiftApp', 'fetch', 'normalise'), ['same-class']);
+});
+
+test('Go: same-file resolution and main entry point', () => {
+  assert.deepEqual(resolutions('goTool', 'main', 'helper'), ['same-file']);
+  assert.equal(db.prepare("SELECT is_entry_point e FROM nodes WHERE repo = 'goTool' AND name = 'main'").get().e, 1);
+});
+
+test('registry domains and tags become repo tags', () => {
+  const tags = name => JSON.parse(db.prepare('SELECT tags t FROM repos WHERE name = ?').get(name).t);
+  assert.deepEqual(tags('tsApi'), ['domain:checkout']);
+  assert.deepEqual(tags('tsClient'), ['role:app']);
+  assert.deepEqual(tags('javaSvc'), ['external']);
+  assert.equal(db.prepare("SELECT is_external e FROM repos WHERE name = 'javaSvc'").get().e, 1);
+});
+
+test('parse coverage is recorded per repo and nothing failed to parse', () => {
+  const rows = db.prepare('SELECT * FROM parse_coverage').all();
+  assert.equal(rows.length, Object.keys(fixtures).length);
+  for (const r of rows) {
+    assert.ok(r.discovered > 0, `${r.repo}: no files discovered`);
+    assert.equal(r.parse_failed, 0, `${r.repo}: parse failures`);
+    assert.equal(r.read_failed, 0, `${r.repo}: read failures`);
+  }
+});
+
+test('repo state records the commit and the engine hash', () => {
+  for (const r of db.prepare('SELECT name, commit_sha, engine_hash, language FROM repos').all()) {
+    assert.match(r.commit_sha, /^[a-f0-9]{40,64}$/, r.name);
+    assert.match(r.engine_hash, /^[a-f0-9]{64}$/, r.name);
+    assert.ok(r.language, r.name);
+  }
+});
