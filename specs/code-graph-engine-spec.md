@@ -40,7 +40,6 @@ skills/optional/code-graph/engine/
 ├── cg-extract.js             # pass 1: per-repo scoped node/edge extraction
 ├── cg-cross-repo.js          # pass 2: HTTP, package, Maven, Gradle correlation
 ├── cg-mechanisms.js          # pass 3: queues, gRPC, GraphQL, shared DB, config
-├── cg-cleanup.js             # pass 4 (opt-in): false-edge suppression
 ├── cg-reports.js             # pass 5: markdown views and reports from the DB
 ├── cg-refresh.js             # incremental driver (stale repos only)
 ├── cg-precision-sample.js    # draw / score precision samples
@@ -66,7 +65,8 @@ A consuming metarepo keeps only:
 | `routeFrameworks` | Route and entry-point detectors to enable per language (for example Express-style typed routers, Spring, Rails). |
 | `httpBaseUrls` | Map of client base-URL pattern to target repo, for HTTP correlation. |
 | `frameworkAllowlist` | Extra framework calls that are not unresolved (appended to engine defaults). |
-| `cleanup` | `{ "enabled": false }` by default. See Cleanup. |
+| `extraLanguages` | `{ "<repo>": ["objc"] }` — languages to extract in addition to the repo's primary one (mixed-language repos). |
+| `ignoreLanguages` / `languageGapThreshold` | Languages left out of the language-coverage gaps; minimum file count (default 25) for a language to count as present. |
 | `coverage` | `{ "mode": "ask" }` (ask at run time), `"off"`, or `"on"`. |
 
 The config file is the only place consumer-specific knowledge may live. The engine must not contain organisation-specific names, URLs or hosts.
@@ -80,9 +80,9 @@ One SQLite file: `code_graph/code_graph.sqlite`, created with `node:sqlite`. Eve
 | Table | Key columns |
 |-------|-------------|
 | `repos` | `name`, `description`, `project`, `domains`, `tags` (JSON array), `is_external`, `local_path`, `browse_url`, `clone_url`, `language`, `commit_sha`, `engine_hash`, `extracted_at` |
-| `nodes` | `id`, `type`, `name`, `qualified_name`, `signature`, `location`, `repo`, `file_path`, `fan_in`, `fan_out`, `cyclomatic_complexity`, `is_entry_point`, `is_dead_code`, `extraction_method`, `tags`, `route_method`, `route_path` (`return_type` is added together with the cleanup pass) |
+| `nodes` | `id`, `type`, `name`, `qualified_name`, `signature`, `location`, `repo`, `file_path`, `fan_in`, `fan_out`, `cyclomatic_complexity`, `is_entry_point`, `is_dead_code`, `extraction_method`, `tags`, `route_method`, `route_path` |
 | `edges` | `id`, `from_node`, `to_node`, `type`, `call_site`, `from_repo`, `to_repo`, `is_cross_repo`, `is_async`, `is_conditional`, `is_dynamic`, `resolution` |
-| `edges_suppressed` | all `edges` columns plus `suppressed_by`, `reason` (reversible record of cleanup) |
+| `edges_suppressed` | all `edges` columns plus `suppressed_by`, `reason` (reserved for a future suppression pass; empty today) |
 | `edge_candidates` | ambiguous-call candidates (callee text plus candidate node ids) |
 | `unresolved_calls` | `from_node`, `callee_text`, `call_site`, `reason`, `repo`, `candidate_count` |
 | `http_calls` | outbound HTTP call sites with literal or partial URLs |
@@ -142,8 +142,7 @@ Pinned core: `tree-sitter@0.21.x`. `tree-sitter-cli` is a dev dependency only be
 1. **Extract** (`cg-extract.js`): per repo, scoped delete and insert, so re-extracting one repo never touches another repo's rows. Records `commit_sha`, parse coverage and skipped files. Large files must never be skipped silently; skips are counted and reported.
 2. **Cross-repo** (`cg-cross-repo.js`): HTTP path and method correlation, base-URL suffix matching, package imports, Maven and Gradle dependencies. Idempotent: clears only its own rows before re-inserting.
 3. **Mechanisms** (`cg-mechanisms.js`): classifies unresolved calls (reason enum) and detects cross-repo mechanisms (HTTP, message queues, gRPC, GraphQL, shared DB tables, OpenAPI clients, shared config). Writes the coverage scorecard fields. Where a mechanism produces zero edges although both producers and consumers were detected, log the nearest non-matching pairs.
-4. **Cleanup** (`cg-cleanup.js`, opt-in): see below.
-5. **Reports** (`cg-reports.js`): the views and reports defined by the skill, generated only from the DB.
+4. **Reports** (`cg-reports.js`): the views and reports defined by the skill, generated only from the DB.
 
 ## Incremental refresh
 
@@ -154,18 +153,20 @@ Pinned core: `tree-sitter@0.21.x`. `tree-sitter-cli` is a dev dependency only be
 - Store the engine hash (sha256 of the engine files) per repo so a refresh also re-extracts repos last extracted by a different engine version.
 - A full run is the same code with all repos treated as stale.
 
-## Cleanup (opt-in)
+## False-edge suppression (not shipped)
 
-Suppress a cross-repo edge when the callee name is ambiguous across repos and the candidates' declared return types disagree with the use site. Suppressed edges are moved to `edges_suppressed` with a reason. They are never deleted.
+A return-type disambiguation pass, as used in one consumer, deletes cross-repo call edges whose callee name is ambiguous across repos. It does not apply to this engine: call resolution is per repo, so the graph contains no cross-repo call edges (only `http` edges). The false edges that do exist are low-tier, in-repo name matches.
 
-Cleanup ships **disabled**. It is enabled by default only after it passes both gates on a reference corpus:
+Measured on the reference corpus (150-edge stratified sample): `unique-member-name` edges are correct 42% of the time (21 of 36 judged are wrong), the `low` tier 46%, `high` 100%, `medium` 96%. Suppressing the `unique-member-name` label would therefore remove more correct edges (42%) than wrong ones (58%) and fails the gate below. No suppression pass ships in 3.4.0; consumers use the confidence tier (`edges.resolution`, `vw_dead_code_strict`) instead.
+
+Any future suppression rule must pass both gates on a reference corpus before it can be enabled, and must move edges to `edges_suppressed` (never delete):
 
 | Gate | Method | Threshold |
 |------|--------|-----------|
-| False-suppression rate | **Oracle test.** Take edges resolved at tier `high` (import or receiver-type), hide that evidence, run the heuristic, count how many it would suppress. | ≤ 2% |
-| Suppression precision | Draw a stratified, seeded sample of suppressed edges (language by resolution label); a reviewer records whether each was truly wrong. | ≥ 95% |
+| False-suppression rate | **Oracle test.** Take edges resolved at tier `high`, run the rule, count how many it would suppress. | ≤ 2% |
+| Suppression precision | Stratified, seeded sample of suppressed edges; a reviewer records whether each was truly wrong. | ≥ 95% |
 
-Return types exist only where the language declares them; untyped code is never suppressed by this pass.
+Candidate direction: improve extraction so fewer calls fall through to name-only matching (more receiver typing), rather than filtering afterwards.
 
 ## Test coverage (optional)
 
@@ -195,7 +196,6 @@ A run is complete only when the scorecard is written and these checks hold:
 | Schema contract | DDL matches `schema/`; all edge labels and reasons are in the enums |
 | Refresh | Dirty-tree refusal, SHA validation, stale-only re-extraction, engine-hash invalidation |
 | Cross-repo | Idempotent re-run; HTTP, package and Maven correlation on fixtures |
-| Cleanup | Oracle test on fixtures; suppression is reversible |
 | Reference parity | A consumer supplies a baseline metrics file; the engine run must match it within a documented delta |
 
 ## Runtime
@@ -239,4 +239,4 @@ Legacy databases are not edited in place. The engine produces a new DB and the o
 - Exact Node floor (verify `node:sqlite` flag status per release line).
 - Swift grammar version (decided by smoke test).
 - Whether Objective-C 3.x parses correctly on core 0.21 (decided by smoke test).
-- Reference corpus for the cleanup gates.
+- Whether a narrower suppression rule can pass the gates (see False-edge suppression).
