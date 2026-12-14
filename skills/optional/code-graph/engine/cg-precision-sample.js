@@ -150,8 +150,8 @@ function score() {
   const stats = JSON.parse(fs.readFileSync(STATS_PATH, 'utf8'));
   stats.edgePrecisionSample = result;
   fs.writeFileSync(STATS_PATH, JSON.stringify(stats, null, 2));
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const cg = manifest.artifacts && manifest.artifacts['code-graph'];
+  const manifest = fs.existsSync(MANIFEST_PATH) ? JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) : null;
+  const cg = manifest && manifest.artifacts && manifest.artifacts['code-graph'];
   if (cg) {
     cg.additionalStats = Object.assign(cg.additionalStats || {}, { edgePrecisionSample: result });
     fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 4) + '\n');

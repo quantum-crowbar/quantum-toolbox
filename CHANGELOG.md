@@ -21,6 +21,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skills/manifest.yaml` `version` still read `3.3.0` at the `v3.3.1` tag, so the
   `toolboxVersion` check reported a stale toolkit for projects that were on 3.3.1. Bumped to `3.3.1`.
 
+## [3.4.0] - 2026-12-14
+
+### `code-graph` — shared runnable engine
+
+- **New: `skills/optional/code-graph/engine/`.** The skill now ships the extractor instead of only
+  describing it, so every metarepo runs the same code against the same schema. Delivered through the
+  existing submodule; a version bump reaches all consumers. Contract: `specs/code-graph-engine-spec.md`.
+- **Schema v1**: one SQLite file per metarepo. New tables `edges_suppressed` (reserved), `parse_coverage`
+  and `meta`; `repos` gained `tags`, `language`, `commit_sha`, `engine_hash` and `extracted_at`. Registry
+  domains become `domain:<x>` repo tags, replacing the libs/consumers database split.
+- **Incremental refresh** (`cg-refresh.js`): re-extracts only repos whose `HEAD` or the engine changed,
+  then reruns the cross-repo pass. A repo with tracked local changes is refused unless `--allow-dirty`.
+  Verified on a 42-repo corpus: a scoped refresh of 4 repos gives a graph identical to a full run.
+- **Languages**: TypeScript/JavaScript, Java, Kotlin, Swift, Go, plus new **Ruby** (Rails and Sinatra
+  routes, Sidekiq workers, Rake tasks) and **Objective-C** (selectors, C functions). Mixed-language repos
+  opt in through `extraLanguages` in `code-graph.config.json`.
+- **Edge quality**: every edge carries a `resolution` label and a confidence tier; a seeded, stratified
+  precision sample (`cg-precision-sample.js`) reports precision per language, tier and label.
+- **Scorecard computed, not assumed**: mechanism coverage compares detected presence (Kafka, AMQP, Pub/Sub,
+  SQS, gRPC service definitions, GraphQL, OpenAPI) against what is extracted, and language coverage comes
+  from the graph and a file scan. Detected-but-not-extracted mechanisms and languages are named gaps.
+- **Tests**: `npm test` in `engine/` (extract, refresh, cross-repo, reports, precision, grammar smoke).
+- **Grammar pins**: `tree-sitter@^0.21.1` core, `tree-sitter-swift@^0.6.0` (0.7.x parses 1.8% fewer
+  call edges and reports more syntax errors on the same corpus), `tree-sitter-objc@^3.0.2` and
+  `tree-sitter-ruby@^0.23.1`. The objc grammar declares a newer core peer; the engine `package.json`
+  carries an `overrides` entry so a single install works. The grammar smoke test is the gate.
+
+### Changed
+
+- Engine extraction is tree-sitter only (no type-aware backends). `README.md` states this and keeps the
+  per-language table for languages the engine does not cover.
+- `workflows.md` gained an Engine Path section; `checklist.md` and `templates.md` gained the matching
+  gates (parse coverage, confidence mix, precision, mechanism presence) so the three docs agree.
+
+### Not shipped
+
+- A false-edge suppression pass. Measured precision shows suppressing the only large false-edge source
+  (`unique-member-name`, 42% correct) would remove more correct edges than wrong ones, and return-type
+  disambiguation does not apply because the engine has no cross-repo call edges. See the engine spec.
+
 ## [3.3.1] - 2026-08-29
 
 ### `code-graph` — companion doc drift fix

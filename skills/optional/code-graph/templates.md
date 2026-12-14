@@ -59,6 +59,24 @@ external framework calls). Always report per-language, never blended-only:
 | {lang.name} | {lang.resolved} | {lang.unresolved} | {lang.coverage}% |
 {/for}
 
+### Edge Confidence and Precision
+
+| Tier | Edges | Labels | Sampled precision |
+|------|-------|--------|-------------------|
+{for tier in code_graph.stats.edgeConfidence.overall}
+| {tier.name} | {tier.count} | {tier.labels} | {stats.edgePrecisionSample.byTier[tier.name].precision} |
+{/for}
+
+State the weighted overall precision (`edgePrecisionSample.weightedPrecision`) next to the sample size and seed. Low-tier edges are name-only matches; report them separately from high-tier edges.
+
+### Parse Coverage
+
+| Repo | Discovered | Unreadable | Failed to parse | With syntax errors | Produced nodes |
+|------|-----------:|-----------:|----------------:|-------------------:|---------------:|
+{for repo in code_graph.stats.parseCoverage}
+| {repo.name} | {repo.discovered} | {repo.readFailed} | {repo.parseFailed} | {repo.withSyntaxErrors} | {repo.withNodes} |
+{/for}
+
 ### Unresolved Calls — by reason
 
 | Reason | Count | Meaning |

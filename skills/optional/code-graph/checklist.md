@@ -4,6 +4,19 @@ Quick reference for code graph analysis completion.
 
 ---
 
+## Engine Path
+
+- [ ] Engine dependencies installed in the metarepo root (including the `overrides` entry)
+- [ ] `code-graph.config.json` present; no local `scripts/cg-*.js` shadowing the engine
+- [ ] `code_graph/code_graph.sqlite` is one file; `meta.schemaVersion` matches the engine
+- [ ] Every `repos` row has `commit_sha` and the current `engine_hash` (a stale row means a refresh is due)
+- [ ] `parse_coverage` has a row per extracted repo; every unreadable, unparsable or syntax-error file is counted, none skipped silently
+- [ ] Edge confidence mix reported (`edgeConfidence`); every edge has a known `resolution` label
+- [ ] Precision sample drawn, reviewed and scored (`edgePrecisionSample`); low-tier precision stated, not blended away
+- [ ] Mechanism coverage computed from detected presence; every detected-but-not-extracted mechanism is a named gap
+
+---
+
 ## Phase 0: Setup
 
 - [ ] Primary language(s) detected
@@ -157,3 +170,4 @@ Quick reference for code graph analysis completion.
 - [ ] Backend selection documented in `meta.preferences.code_graph_backend`
 - [ ] No `unresolved_calls.reason` value outside the 4 canonical enum values
 - [ ] Every correlation pass with 0 matches has near-miss diagnostics logged, not a silent `0`
+- [ ] Engine runs: the engine test suite passes in q-t (`npm test` in `engine/`) for the version in use

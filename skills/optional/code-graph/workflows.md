@@ -38,6 +38,22 @@ flowchart LR
 
 ---
 
+## Engine Path (default)
+
+The skill ships a runnable engine in [`engine/`](engine/) (spec: `specs/code-graph-engine-spec.md`). When the project can run Node (the floor is in `engine/package.json`) and its languages are covered, use the engine instead of hand-writing an extractor. It implements Phases 1 to 4B for SQLite and Phases 2.1.1, 2.6 and 3.6; the phases below describe what it must produce and remain the procedure for languages the engine does not cover.
+
+1. **Install** the engine's dependencies in the metarepo root: merge `engine/package.json` `dependencies` and `overrides` into the root `package.json`, then `npm install`. Keep the `overrides` entry: some grammars declare a newer `tree-sitter` core peer than the pinned core.
+2. **Configure** `code-graph.config.json` at the metarepo root (only consumer-specific knowledge: excludes, `extraLanguages`, `knownGaps`, report cross-references). The repo list comes from the registry (`specs/repos.json`).
+3. **Run** `node .quantum-toolbox/skills/optional/code-graph/engine/cg-refresh.js`. It runs a full extraction when there is no graph, the schema changed or `--full` is given; otherwise it re-extracts only repos whose `HEAD` or the engine changed, then runs the cross-repo pass. Add `--reports` for View 09 and the reports. A repo with tracked local changes is refused unless `--allow-dirty`.
+4. **Sample precision**: `node engine/cg-precision-sample.js draw`, review the verdicts, then `score`. The result is written to `stats.json` and the manifest.
+5. **Verify** against the checklist (Engine Path and Quality Gates) before committing.
+
+Coverage prompt: test coverage (`is_tested`) is not collected by the engine. If the user wants it, ask before installing dependencies and running each repo's test suite; never run it silently.
+
+A project that cannot use the engine (unsupported language, no Node) follows Phases 0 to 4 manually and records the reason in the manifest.
+
+---
+
 ## Phase 0: Setup
 
 **Goal**: Establish extraction scope and user intent, detect available tooling, run pre-flight size estimate, confirm backend with user.
