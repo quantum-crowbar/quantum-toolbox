@@ -32,6 +32,8 @@ const { tierOf } = require('./cg-confidence');
 const cgConfig = require('./lib/config');
 const { engineHash } = require('./lib/engine-hash');
 const { repoState, stateKey } = require('./lib/git');
+const { processRubyRepo, EXTS: RUBY_EXTS } = require('./lib/lang-ruby');
+const { processObjcRepo, EXTS: OBJC_EXTS } = require('./lib/lang-objc');
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 const ROOT      = cgConfig.root;
@@ -60,7 +62,7 @@ const EXCLUDE_DIRS = new Set([
 // Repos to scan come from specs/repos.json (the registry). A repo's language is its optional "language" field, else the
 // extension group with the most source files; repos without source (assets only) are skipped. The optional
 // "graphExcludePrefixes" field lists path prefixes inside a repo that are build tooling, not app code.
-const LANG_EXTS = { ts: ['.ts', '.tsx', '.js', '.jsx'], java: ['.java'], kotlin: ['.kt'], swift: ['.swift'], go: ['.go'] };
+const LANG_EXTS = { ts: ['.ts', '.tsx', '.js', '.jsx'], java: ['.java'], kotlin: ['.kt'], swift: ['.swift'], go: ['.go'], ruby: RUBY_EXTS, objc: OBJC_EXTS };
 const REPOS_JSON_PATH = cgConfig.reposJsonPath;
 const REPO_EXCLUDE_PREFIXES = {};
 const REPOS = loadRepos();
@@ -80,7 +82,7 @@ function loadRepos() {
       }
     }
     if (!lang) continue;
-    out.push({ name: r.name, lang });
+    out.push({ name: r.name, lang, extra: (cgConfig.config.extraLanguages || {})[r.name] || [] });
     if (r.graphExcludePrefixes) REPO_EXCLUDE_PREFIXES[r.name] = r.graphExcludePrefixes;
   }
   return out;
@@ -2555,15 +2557,12 @@ function preflightSizeEstimate() {
   for (const { name, lang } of REPOS) {
     const repoDir = path.join(CODE_DIR, name);
     if (!fs.existsSync(repoDir)) continue;
-    const exts = lang === 'java' ? ['.java']
-      : lang === 'kotlin' ? ['.kt']
-      : lang === 'swift' ? ['.swift']
-      : lang === 'go' ? ['.go']
-      : ['.ts', '.tsx', '.js', '.jsx'];
+    const exts = LANG_EXTS[lang] || LANG_EXTS.ts;
     const excl = lang === 'java' ? JAVA_EXCLUDE_SUFFIXES
       : lang === 'kotlin' ? KOTLIN_EXCLUDE_SUFFIXES
       : lang === 'swift' ? SWIFT_EXCLUDE_SUFFIXES
       : lang === 'go' ? GO_EXCLUDE_SUFFIXES
+      : lang === 'ruby' || lang === 'objc' ? []
       : TS_EXCLUDE_SUFFIXES;
     fileCount += collectFiles(repoDir, exts, excl).length;
   }
@@ -2580,6 +2579,21 @@ function preflightSizeEstimate() {
   console.log(`  Estimated edges:  ~${edgeEstimate.toLocaleString()}`);
   console.log(`  Backend tier:     ${tier} \u2192 sqlite (this pipeline implements SQLite only; no prompt needed)`);
   return { fileCount, nodeEstimate, edgeEstimate, tier };
+}
+
+// Language processors share the same insert statements; a repo may run several (primary plus configured extras).
+function processRepoLanguage(lang, name, db, ins) {
+  const ctx = {
+    Parser, CODE_DIR, collectFiles, cov, parseSource, rel, nid, calcTags,
+    REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS,
+  };
+  if (lang === 'java') return processJavaRepo(name, db, ins);
+  if (lang === 'kotlin') return processKotlinRepo(name, db, ins);
+  if (lang === 'swift') return processSwiftRepo(name, db, ins);
+  if (lang === 'go') return processGoRepo(name, db, ins);
+  if (lang === 'ruby') return processRubyRepo(ctx, name, db, ins);
+  if (lang === 'objc') return processObjcRepo(ctx, name, db, ins);
+  return processTsRepo(name, db, ins);
 }
 
 function parseArgs(argv) {
@@ -2726,19 +2740,15 @@ function main() {
 
   console.log(`\n  Database: ${path.relative(ROOT, DB_PATH)}\n  Extracting repos:\n`);
 
-  const byLang = { ts: 0, java: 0, kotlin: 0, swift: 0, go: 0 };
-  for (const { lang } of REPOS) byLang[lang === 'java' || lang === 'kotlin' || lang === 'swift' || lang === 'go' ? lang : 'ts']++;
+  const byLang = { ts: 0, java: 0, kotlin: 0, swift: 0, go: 0, ruby: 0, objc: 0 };
+  for (const { lang } of REPOS) byLang[lang in byLang ? lang : 'ts']++;
 
   const insCov = db.prepare(`INSERT OR REPLACE INTO parse_coverage
     (repo, discovered, read_failed, parse_failed, with_syntax_errors, with_nodes) VALUES (?,?,?,?,?,?)`);
   const updRepo = db.prepare('UPDATE repos SET language = ?, commit_sha = ?, engine_hash = ?, extracted_at = ? WHERE name = ?');
-  for (const { name, lang } of targets) {
+  for (const { name, lang, extra } of targets) {
     if (args.refresh) purgeRepo(db, name, false);
-    if (lang === 'java') processJavaRepo(name, db, ins);
-    else if (lang === 'kotlin') processKotlinRepo(name, db, ins);
-    else if (lang === 'swift') processSwiftRepo(name, db, ins);
-    else if (lang === 'go') processGoRepo(name, db, ins);
-    else processTsRepo(name, db, ins);
+    for (const l of [lang, ...extra.filter(x => x !== lang)]) processRepoLanguage(l, name, db, ins);
     const c = cov(name);
     insCov.run(name, c.discovered, c.readFailed, c.parseFailed, c.withSyntaxErrors, c.withNodes);
     updRepo.run(lang, stateKey(states.get(name)), hash, new Date().toISOString(), name);
@@ -3082,7 +3092,7 @@ function main() {
   const summary = {
     ...s,
     generatedAt: new Date().toISOString(),
-    method: 'tree-sitter-typescript (TS/JS) + tree-sitter-java (Java) + tree-sitter-kotlin (Kotlin) + tree-sitter-swift (Swift) + tree-sitter-go (Go) + node:sqlite',
+    method: 'tree-sitter (TS/JS, Java, Kotlin, Swift, Go, Ruby, Objective-C grammars) + node:sqlite',
     reposScanned: REPOS.length,
     reposDetail: REPOS,
     reposByLanguage: byLang,

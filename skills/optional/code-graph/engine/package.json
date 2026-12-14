@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Shared code-graph extraction engine (tree-sitter + node:sqlite). Install these dependencies in the consuming metarepo root.",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "cg:extract": "node cg-extract.js",
     "cg:cross-repo": "node cg-cross-repo.js",
@@ -17,10 +19,15 @@
     "tree-sitter-go": "^0.23.4",
     "tree-sitter-java": "^0.23.5",
     "tree-sitter-kotlin": "^0.3.8",
+    "tree-sitter-objc": "^3.0.2",
+    "tree-sitter-ruby": "^0.23.1",
     "tree-sitter-swift": "^0.6.0",
     "tree-sitter-typescript": "^0.23.2"
   },
   "devDependencies": {
     "tree-sitter-cli": "^0.25.10"
+  },
+  "overrides": {
+    "tree-sitter": "$tree-sitter"
   }
 }

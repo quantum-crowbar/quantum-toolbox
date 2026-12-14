@@ -129,6 +129,85 @@ class Screen {
 `,
     },
   },
+  rubyApi: {
+    language: 'ruby',
+    files: {
+      'config/routes.rb': `Rails.application.routes.draw do
+  namespace :api do
+    resources :orders, only: [:index, :show]
+  end
+end
+`,
+      'app/controllers/orders_controller.rb': `module Api
+  class OrdersController < ApplicationController
+    def index
+      render json: load_orders
+    end
+
+    def show
+      Order.find(params[:id])
+    end
+
+    private
+
+    def load_orders
+      OrderService.fetch_all
+    end
+  end
+end
+`,
+      'app/services/order_service.rb': `class OrderService
+  def self.fetch_all
+    new.run
+  end
+
+  def run
+    normalise(1)
+  end
+
+  def normalise(x)
+    x
+  end
+end
+`,
+      'app/workers/mail_worker.rb': `class MailWorker
+  include Sidekiq::Worker
+
+  def perform(id)
+    OrderService.fetch_all
+  end
+end
+`,
+      'app.rb': `get '/ping' do
+  OrderService.fetch_all
+end
+`,
+    },
+  },
+  objcLib: {
+    language: 'objc',
+    files: {
+      'Repo.m': `@implementation Repo
+- (NSString *)fetch {
+  return [self normalise:@"x"];
+}
+- (NSString *)normalise:(NSString *)s {
+  return s;
+}
+@end
+
+@implementation Screen
+- (void)show {
+  Repo *r = [[Repo alloc] init];
+  [r fetch];
+}
+@end
+
+static int helper(int a) { return a + 1; }
+int main(int argc, char *argv[]) { return helper(argc); }
+`,
+    },
+  },
   goTool: {
     language: 'go',
     files: {

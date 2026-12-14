@@ -10,6 +10,8 @@ const cases = {
   java: { grammar: () => require('tree-sitter-java'), src: 'class A { int f(int a) { return g(a); } int g(int a) { return a; } }\n', fn: ['method_declaration'] },
   kotlin: { grammar: () => require('tree-sitter-kotlin'), src: 'class A {\n  fun f(a: Int): Int { return g(a) }\n  fun g(a: Int): Int { return a }\n}\n', fn: ['function_declaration'] },
   swift: { grammar: () => require('tree-sitter-swift'), src: 'class A {\n  func f(_ a: Int) -> Int { return g(a) }\n  func g(_ a: Int) -> Int { return a }\n}\n', fn: ['function_declaration'] },
+  ruby: { grammar: () => require('tree-sitter-ruby'), src: 'class A\n  def f(x)\n    g(x)\n  end\n  def g(x); x; end\nend\n', fn: ['method'] },
+  objc: { grammar: () => require('tree-sitter-objc'), src: '@implementation A\n- (int)f:(int)x { return [self g:x]; }\n- (int)g:(int)x { return x; }\n@end\n', fn: ['method_definition'] },
   go: { grammar: () => require('tree-sitter-go'), src: 'package main\nfunc f(a int) int { return g(a) }\nfunc g(a int) int { return a }\n', fn: ['function_declaration'] },
 };
 

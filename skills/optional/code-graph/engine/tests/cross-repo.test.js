@@ -49,3 +49,28 @@ test('the scorecard is written to stats.json with named gaps', () => {
   assert.match(stats.coverageScorecard.languageCoverage, /^\d+\/\d+ \(\d+%\)$/);
   assert.ok(Array.isArray(stats.coverageScorecard.gaps));
 });
+
+test('mechanisms present in the repos but not extracted show up as named gaps', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { makeMetarepo } = require('./helpers');
+  const mm = makeMetarepo({
+    ...fixtures,
+    protoSvc: {
+      language: 'ts',
+      files: {
+        'api/orders.proto': 'syntax = "proto3";\nservice Orders {\n  rpc Get (Req) returns (Res);\n}\n',
+        'src/q.ts': "import { Kafka } from 'kafkajs';\nexport function connect(): unknown { return new Kafka({ brokers: [] }); }\n",
+      },
+    },
+  });
+  try {
+    assert.equal(run(mm.root, 'cg-extract.js').status, 0);
+    assert.equal(run(mm.root, 'cg-cross-repo.js').status, 0);
+    const stats = JSON.parse(fs.readFileSync(path.join(mm.root, 'code_graph', 'stats.json'), 'utf8'));
+    const sc = stats.coverageScorecard;
+    assert.ok(sc.gaps.some(g => /^grpc: evidence in protoSvc/.test(g)), sc.gaps.join('\n'));
+    const [done, total] = sc.crossRepoMechanismCoverage.split(' ')[0].split('/').map(Number);
+    assert.ok(done < total, `coverage should be below 100%: ${sc.crossRepoMechanismCoverage}`);
+  } finally { mm.cleanup(); }
+});

@@ -88,6 +88,39 @@ test('Go: same-file resolution and main entry point', () => {
   assert.equal(db.prepare("SELECT is_entry_point e FROM nodes WHERE repo = 'goTool' AND name = 'main'").get().e, 1);
 });
 
+test('Ruby: Rails routes mark controller actions as entry points', () => {
+  const rows = db.prepare("SELECT name, is_entry_point e, route_method m, route_path p FROM nodes WHERE repo = 'rubyApi' AND name IN ('index', 'show')").all();
+  const by = Object.fromEntries(rows.map(r => [r.name, r]));
+  assert.deepEqual([by.index.e, by.index.m, by.index.p], [1, 'GET', '/api/orders']);
+  assert.deepEqual([by.show.e, by.show.m, by.show.p], [1, 'GET', '/api/orders/:id']);
+});
+
+test('Ruby: same-class, receiver-type and member-name resolution', () => {
+  assert.deepEqual(resolutions('rubyApi', 'index', 'load_orders'), ['same-class']);
+  assert.deepEqual(resolutions('rubyApi', 'load_orders', 'fetch_all'), ['receiver-type']);
+  assert.deepEqual(resolutions('rubyApi', 'run', 'normalise'), ['same-class']);
+  assert.deepEqual(resolutions('rubyApi', 'fetch_all', 'run'), ['unique-member-name']);
+});
+
+test('Ruby: Sidekiq workers and Sinatra handlers are entry points', () => {
+  assert.equal(db.prepare("SELECT is_entry_point e FROM nodes WHERE repo = 'rubyApi' AND name = 'perform'").get().e, 1);
+  const h = db.prepare("SELECT is_entry_point e, route_method m, route_path p FROM nodes WHERE repo = 'rubyApi' AND name = 'GET /ping'").get();
+  assert.deepEqual([h.e, h.m, h.p], [1, 'GET', '/ping']);
+});
+
+test('Ruby: calls to framework names are external-package, not guesses', () => {
+  const r = db.prepare("SELECT reason FROM unresolved_calls WHERE repo = 'rubyApi' AND callee_text LIKE '%render%'").all();
+  assert.ok(r.length > 0 && r.every(x => x.reason === 'external-package'), JSON.stringify(r));
+});
+
+test('Objective-C: selectors resolve through self, receiver variables and C functions', () => {
+  assert.deepEqual(resolutions('objcLib', 'fetch:', 'normalise:'), []);
+  assert.deepEqual(resolutions('objcLib', 'fetch', 'normalise:'), ['same-class']);
+  assert.deepEqual(resolutions('objcLib', 'show', 'fetch'), ['unique-member-name']);
+  assert.deepEqual(resolutions('objcLib', 'main', 'helper'), ['same-file']);
+  assert.equal(db.prepare("SELECT is_entry_point e FROM nodes WHERE repo = 'objcLib' AND name = 'main'").get().e, 1);
+});
+
 test('registry domains and tags become repo tags', () => {
   const tags = name => JSON.parse(db.prepare('SELECT tags t FROM repos WHERE name = ?').get(name).t);
   assert.deepEqual(tags('tsApi'), ['domain:checkout']);

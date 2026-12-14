@@ -42,6 +42,7 @@ const TS = require('tree-sitter-typescript').typescript;
 const TSX = require('tree-sitter-typescript').tsx;
 
 const cgConfig = require('./lib/config');
+const { detectPresence: detectMechanismPresence } = require('./lib/mechanisms');
 
 const ROOT = cgConfig.root;
 const CODE_DIR = cgConfig.codeDir;
@@ -680,41 +681,49 @@ function computeCoverageScorecard(db, { httpResult, importResult, kafkaResult })
         : `${r.name} excluded \u2014 icon-only asset repo, no source code to extract (Phase 0.0.4)`;
     });
 
-  // languageCoverage: languages extracted (tier 1/2, per REPOS in cg-extract.js:
-  // ts, java, kotlin, swift, go = 5) / languages actually present as application
-  // source across code/ (static scan below; infra/tooling files like Fastlane
-  // Ruby or Lambda Python scripts are deliberately excluded — not app source).
-  const extractedLangs = ['ts', 'java', 'kotlin', 'swift', 'go'];
-  const objcCount = (() => {
-    try {
-      return collectSourceFiles(CODE_DIR, ['.m', '.mm']).length;
-    } catch { return 0; }
-  })();
-  const languagesPresent = extractedLangs.length + (objcCount > 0 ? 1 : 0);
-  const languageCoveragePct = Math.round((extractedLangs.length / languagesPresent) * 100);
-  const languageGaps = [
-    ...(objcCount > 0
-      ? [`objective-c: ${objcCount} file(s) \u2014 no tree-sitter-objc grammar wired into the pipeline yet`]
-      : []),
-    ...cgConfig.config.knownGaps.languages,
-  ];
+  // languageCoverage: languages the graph contains / languages present in the cloned repos. A language counts as
+  // present when it has at least `languageGapThreshold` files (default 25), which keeps one-off tooling scripts out.
+  const LANGUAGE_EXTS = {
+    ts: ['.ts', '.tsx', '.js', '.jsx'], java: ['.java'], kotlin: ['.kt'], swift: ['.swift'], go: ['.go'],
+    ruby: ['.rb', '.rake'], objc: ['.m', '.mm'],
+    python: ['.py'], csharp: ['.cs'], php: ['.php'], dart: ['.dart'], rust: ['.rs'], scala: ['.scala'],
+  };
+  const SUPPORTED_LANGS = new Set(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc']);
+  const threshold = cgConfig.config.languageGapThreshold ?? 25;
+  const ignoredLangs = new Set(cgConfig.config.ignoreLanguages || []);
+  const countFiles = exts => { try { return collectSourceFiles(CODE_DIR, exts).length; } catch { return 0; } };
 
-  // crossRepoMechanismCoverage: mechanisms extracted into edges (2.6.2) /
-  // mechanisms detected as present (2.6.1). Only counts a mechanism as
-  // "present" when this run found certain, non-ambiguous static evidence.
-  const mechanismsExtracted = ['import (npm, Maven)', 'http', 'queue (kafka)'];
+  const extractedLangs = new Set(db.prepare('SELECT DISTINCT language l FROM repos WHERE language IS NOT NULL').all().map(r => r.l));
+  for (const [repo, langs] of Object.entries(cgConfig.config.extraLanguages || {})) {
+    if (analyzedRepos.includes(repo)) langs.forEach(l => extractedLangs.add(l));
+  }
+  const languageGaps = [];
+  let missingLangs = 0;
+  for (const [lang, exts] of Object.entries(LANGUAGE_EXTS)) {
+    if (extractedLangs.has(lang) || ignoredLangs.has(lang)) continue;
+    const n = countFiles(exts);
+    if (n < threshold) continue;
+    missingLangs++;
+    languageGaps.push(`${lang}: ${n} file(s) present but not extracted \u2014 ` + (SUPPORTED_LANGS.has(lang)
+      ? 'the engine supports it; add it to extraLanguages for the repos that contain it'
+      : 'the engine has no extractor for it'));
+  }
+  const languagesPresent = extractedLangs.size + missingLangs;
+  const languageCoveragePct = languagesPresent ? Math.round((extractedLangs.size / languagesPresent) * 100) : 100;
+  languageGaps.push(...cgConfig.config.knownGaps.languages);
+
+  // crossRepoMechanismCoverage: mechanisms the engine extracts into edges / mechanisms found in the cloned
+  // repos. Presence comes from static evidence (see lib/mechanisms.js), never from what this pass happens to implement.
+  const repoNames = trackedRepos.map(r => r.name);
+  const present = [];
+  if (importResult.rows > 0) present.push({ key: 'import', extracted: true, repos: [] });
+  const httpPresent = db.prepare('SELECT (SELECT COUNT(*) FROM http_calls) + (SELECT COUNT(*) FROM nodes WHERE route_path IS NOT NULL) n').get().n;
+  if (httpPresent > 0) present.push({ key: 'http', extracted: true, repos: [] });
+  present.push(...detectMechanismPresence(CODE_DIR, repoNames));
+
   const mechanismGaps = [];
-  // gRPC: .proto files alone are not evidence of cross-repo RPC (they may be
-  // local-persistence schemas); excluded from the ratio rather than guessed,
-  // recorded as a near-miss note per 2.6.3.
-  const protoCount = (() => {
-    try { return collectSourceFiles(CODE_DIR, ['.proto']).length; } catch { return 0; }
-  })();
-  if (protoCount > 0) {
-    mechanismGaps.push(
-      `grpc: ${protoCount} .proto file(s) found, but no evidence of cross-repo gRPC service ` +
-      `definitions was confirmed \u2014 excluded from the ratio rather than guessed`
-    );
+  for (const m of present.filter(x => !x.extracted)) {
+    mechanismGaps.push(`${m.key}: evidence in ${m.repos.join(', ')}, but the engine has no correlation pass for it \u2014 detected, not extracted`);
   }
   if (kafkaResult.matched === 0 && (kafkaResult.topicsDetected > 0 || kafkaResult.unresolved > 0)) {
     mechanismGaps.push(
@@ -725,13 +734,15 @@ function computeCoverageScorecard(db, { httpResult, importResult, kafkaResult })
       `mechanism-type pass exists and ran`
     );
   }
+  mechanismGaps.push('db-shared and config: not detected by the engine (shared-database and env-var-points-at-another-repo evidence needs deploy manifests); excluded from the ratio');
   mechanismGaps.push(...cgConfig.config.knownGaps.mechanisms);
   mechanismGaps.push(
     'edge types: only call and http edges are stored; implements / extends / instantiates relations are used ' +
     'to resolve calls but are not stored as edges, and lambdas are node types arrow and closure'
   );
-  const mechanismsPresent = mechanismsExtracted.length; // import, http, queue all confirmed present + extracted this run
-  const crossRepoMechanismCoveragePct = Math.round((mechanismsExtracted.length / mechanismsPresent) * 100);
+  const mechanismsExtracted = present.filter(m => m.extracted).map(m => m.key);
+  const mechanismsPresent = present.length;
+  const crossRepoMechanismCoveragePct = mechanismsPresent ? Math.round((mechanismsExtracted.length / mechanismsPresent) * 100) : 100;
 
   const callEdges = db.prepare("SELECT COUNT(*) n FROM edges WHERE type = 'call'").get().n;
   const unresByReason = db.prepare('SELECT reason, COUNT(*) n FROM unresolved_calls GROUP BY reason ORDER BY n DESC').all();
@@ -745,7 +756,7 @@ function computeCoverageScorecard(db, { httpResult, importResult, kafkaResult })
 
   return {
     repoCoverage: `${analyzedRepos.length}/${trackedRepos.length} (${repoCoveragePct}%)`,
-    languageCoverage: `${extractedLangs.length}/${languagesPresent} (${languageCoveragePct}%)`,
+    languageCoverage: `${extractedLangs.size}/${languagesPresent} (${languageCoveragePct}%)`,
     crossRepoMechanismCoverage: `${mechanismsExtracted.length}/${mechanismsPresent} (${crossRepoMechanismCoveragePct}%)`,
     gaps: [...repoGaps, ...languageGaps, ...edgeResolutionGaps, ...mechanismGaps],
     mechanismSummary: {
