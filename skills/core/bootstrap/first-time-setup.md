@@ -33,7 +33,7 @@ STEP 3 — Create AGENTS.md
     - Post-Work Hook (mandatory after any skill that commits artefacts)
       → placed between the AI Skills / Enabled Skills section and the staleness section
       → must specify: which fields to update in CONTEXT.md, AGENTS.md, and README.md
-         per operation type; the update log idempotency rule; and the commit command
+         per operation type; and the commit command
     - When to Update This File
 
   Ask user: "Do you want code-graph analysis enabled? (recommended for best analysis

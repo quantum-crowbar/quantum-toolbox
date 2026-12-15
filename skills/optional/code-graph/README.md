@@ -74,6 +74,24 @@ Or as part of multi-output codebase analysis:
 
 ---
 
+## Shared Engine
+
+The skill ships a runnable engine (`engine/`) so every project extracts with the same code and writes the same schema (schema v1, one SQLite file per metarepo). Per-project behaviour lives in `code-graph.config.json`. See `specs/code-graph-engine-spec.md` for the contract.
+
+| Command (from the metarepo root) | Purpose |
+|----------------------------------|---------|
+| `node .quantum-toolbox/skills/optional/code-graph/engine/cg-refresh.js` | Full run when needed, otherwise re-extract only stale repos, then the cross-repo pass |
+| `... engine/cg-extract.js [--refresh --repo a,b] [--allow-dirty]` | Extraction only; `--refresh --repo` re-extracts the named repos in place |
+| `... engine/cg-cross-repo.js` | HTTP, package, Maven and Kafka correlation; coverage scorecard |
+| `... engine/cg-reports.js` | View 09 and the reports |
+| `... engine/cg-precision-sample.js draw \| score` | Stratified, seeded precision sample |
+
+Languages: TypeScript/JavaScript, Java, Kotlin, Swift, Objective-C, Go, Ruby, all through tree-sitter. Edges carry a `resolution` label and a confidence tier; a repo's `commit_sha` and the engine hash decide what a refresh re-extracts (the hash covers the extractor sources and the extraction-affecting config, not reports).
+
+Config slots (all optional, validated by `engine/schema/code-graph.config.schema.json`): `paths` (registry, code, graph, docs, manifest locations), `exclude`, `extraLanguages`, `ignoreLanguages`, `languageGapThreshold`, `frameworkAllowlist`, `entryDecorators`, `packageScopeMap`, `localPasses` (declared project tools; they run with the user's privileges, so review changes like `package.json` scripts), `knownGaps`, `reports`. The registry is `specs/repos.json` or `repos.json` in any of three shapes (`{repositories}`, `{repos}`, bare list); a repo's folder under `code/` comes from its `path` or `localPath`, else its name.
+
+---
+
 ## Adaptive Backend
 
 This skill selects a storage backend based on codebase size, detected at analysis time:
@@ -106,6 +124,8 @@ See [workflows.md](workflows.md) for the full pre-flight check procedure.
 ---
 
 ## Tooling by Language
+
+The engine extracts with tree-sitter only (no type-aware backends), for uniform coverage across languages; resolution quality comes from receiver typing and per-edge confidence labels. The table below governs languages the engine does not cover and projects that opt out of it.
 
 | Language | 1st choice (type-aware) | 2nd choice (tree-sitter) | Last resort |
 |----------|--------------------------|---------------------------|-------------|

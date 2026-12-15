@@ -1,0 +1,17 @@
+Preferred knowledge and structure for code-graph (advisory, nothing is blocked)
+
+Why: the point of one engine, one schema and one config is that what one metarepo learns is usable
+in all of them. An exclude, a framework allowlist, a known gap or a report cross-reference written
+once in the shared structure travels to every metarepo; the same fact buried in a local script or in
+prose is lost to the others. These warnings exist to keep project knowledge reusable across metarepos,
+not to police anyone.
+
+Preferred:
+  - Use the engine from the quantum-toolbox submodule; do not keep a local scripts/cg-*.js fork.
+  - Keep local code-graph knowledge in code-graph.config.json, valid against schema/code-graph.config.schema.json.
+  - One code_graph/code_graph.sqlite; repo role and domain are tags in specs/repos.json.
+  - Record known gaps and report cross-references in the config, not in scripts or free text.
+  - Declare a project-specific tool under localPasses so it is visible instead of hidden.
+  - Keep the scorecard fields, precision sample and parse coverage in specs/analysis-manifest.json.
+
+Silence this notice with --quiet or CG_QUIET=1.

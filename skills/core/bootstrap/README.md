@@ -44,7 +44,6 @@ The common case. User opens a session in a workspace that already has the toolki
 1. Read `AGENTS.md` (project root) — understand what skills are enabled, what domain this is
 2. Read `.quantum-toolbox/skills/manifest.yaml` — get toolkit version
 3. Check for `specs/analysis-manifest.json` — is analysis already set up? Is it stale?
-4. Check for `docs/update-logs/` — when was the last agent session?
 
 ### Phase 2 — Introduce
 
@@ -55,7 +54,6 @@ quantum-toolbox v{version} — ready
 
 Domain:      {from AGENTS.md, or "not configured"}
 Analysis:    {timestamp + staleness summary, or "not run yet"}
-Last session: {most recent update-log date, or "none found"}
 ```
 
 ### Phase 2b — Session Ready (Mode A only)

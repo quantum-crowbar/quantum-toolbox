@@ -21,6 +21,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skills/manifest.yaml` `version` still read `3.3.0` at the `v3.3.1` tag, so the
   `toolboxVersion` check reported a stale toolkit for projects that were on 3.3.1. Bumped to `3.3.1`.
 
+## [3.4.0] - 2026-12-14
+
+### `code-graph` — shared runnable engine
+
+- **New: `skills/optional/code-graph/engine/`.** The skill now ships the extractor instead of only
+  describing it, so every metarepo runs the same code against the same schema. Delivered through the
+  existing submodule; a version bump reaches all consumers. Contract: `specs/code-graph-engine-spec.md`.
+- **Schema v1**: one SQLite file per metarepo. New tables `edges_suppressed` (reserved), `parse_coverage`
+  and `meta`; `repos` gained `tags`, `language`, `commit_sha`, `engine_hash` and `extracted_at`. Registry
+  domains become `domain:<x>` repo tags, replacing the libs/consumers database split.
+- **Incremental refresh** (`cg-refresh.js`): re-extracts only repos whose `HEAD` or the engine changed,
+  then reruns the cross-repo pass. A repo with tracked local changes is refused unless `--allow-dirty`.
+  Verified on a 42-repo corpus: a scoped refresh of 4 repos gives a graph identical to a full run.
+- **Languages**: TypeScript/JavaScript, Java, Kotlin, Swift, Go, plus new **Ruby** (Rails and Sinatra
+  routes, Sidekiq workers, Rake tasks) and **Objective-C** (selectors, C functions). Mixed-language repos
+  opt in through `extraLanguages` in `code-graph.config.json`.
+- **Edge quality**: every edge carries a `resolution` label and a confidence tier; a seeded, stratified
+  precision sample (`cg-precision-sample.js`) reports precision per language, tier and label.
+- **Scorecard computed, not assumed**: mechanism coverage compares detected presence (Kafka, AMQP, Pub/Sub,
+  SQS, gRPC service definitions, GraphQL, OpenAPI) against what is extracted, and language coverage comes
+  from the graph and a file scan. Detected-but-not-extracted mechanisms and languages are named gaps.
+- **Tests**: `npm test` in `engine/` (extract, refresh, cross-repo, reports, precision, grammar smoke).
+- **Grammar pins**: `tree-sitter@^0.21.1` core, `tree-sitter-swift@^0.6.0` (0.7.x parses 1.8% fewer
+  call edges and reports more syntax errors on the same corpus), `tree-sitter-objc@^3.0.2` and
+  `tree-sitter-ruby@^0.23.1`. The objc grammar declares a newer core peer; the engine `package.json`
+  carries an `overrides` entry so a single install works. The grammar smoke test is the gate.
+
+- **One module per language**: `lib/lang-ts.js`, `lang-java.js`, `lang-kotlin.js`, `lang-swift.js`, `lang-go.js`, `lang-ruby.js`, `lang-objc.js` share one interface (`id`, `EXTS`, `EXCLUDE_SUFFIXES`, `process`); shared infrastructure is in `lib/common.js` and receiver typing in `lib/typing.js`; Kotlin and Swift run on `lib/native.js` with language hooks. `cg-extract.js` shrinks to schema, orchestration and coverage. The per-repo engine hash now covers only the shared files plus the languages the repo uses. A refactor with no behaviour change: the graph of a 42-repo corpus is identical before and after.
+- **Registry and layout tolerance**: the registry is found in `specs/repos.json` or `repos.json` (or `paths.registry`) and may be `{repositories}`, `{repos}` or a bare list; each repo's directory comes from its `path`/`localPath`, so nested layouts (`code/backend/<repo>`) work. New `paths` config slot. Tests cover all shapes and the nested layout.
+- **Staleness is precise**: the per-repo engine hash covers only the extractor sources, the extraction-affecting config keys (`exclude`, `extraLanguages`, `frameworkAllowlist`, `entryDecorators`) and that repo's own registry fields. Editing reports, the refresh driver or the cross-repo pass, or adding a repo to the registry, no longer re-extracts everything.
+- **Reserved coverage columns**: `nodes.is_tested` and `nodes.test_coverage_pct` (nullable) so a project coverage pass can run as a `localPass` without a schema change.
+- **CI**: `.github/workflows/engine-tests.yml` runs the engine tests on Node 22.13.0 (the declared floor), 22 and 24.
+- **Config schema and structure notice**: `engine/schema/code-graph.config.schema.json` describes every slot; new slots `frameworkAllowlist`, `entryDecorators`, `packageScopeMap` and `localPasses`. The engine prints an advisory notice (never blocking) about local forks, a missing or invalid config and legacy databases, with the reason: shared structure keeps knowledge reusable across metarepos.
+
+### Changed
+
+- Engine extraction is tree-sitter only (no type-aware backends). `README.md` states this and keeps the
+  per-language table for languages the engine does not cover.
+- `workflows.md` gained an Engine Path section; `checklist.md` and `templates.md` gained the matching
+  gates (parse coverage, confidence mix, precision, mechanism presence) so the three docs agree.
+
+### Context hygiene
+
+- **Event logs are write-only by default.** `/start` no longer reads `docs/update-logs/` (the "Last session"
+  line is gone), `CONTEXT.template.md` no longer has an `## Update Log` section, and the Post-Work Hook in
+  `AGENTS.template.md` no longer appends a CONTEXT.md update-log row. AGENTS.md carries one line: look into
+  the logs only if history is needed. Runs still write their entry to `docs/update-logs/`.
+- **Spec lifecycle hook** in `AGENTS.template.md`: a spec in `specs/` that is fully done and verified is moved
+  to `specs/_archive/`, which agents never read unless asked.
+
+### Not shipped
+
+- A false-edge suppression pass. Measured precision shows suppressing the only large false-edge source
+  (`unique-member-name`, 42% correct) would remove more correct edges than wrong ones, and return-type
+  disambiguation does not apply because the engine has no cross-repo call edges. See the engine spec.
+
 ## [3.3.1] - 2026-08-29
 
 ### `code-graph` — companion doc drift fix
