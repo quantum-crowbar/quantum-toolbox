@@ -232,15 +232,6 @@ function collectDeclsTs(fileRoot, repoName, fp) {
   return { decls, allNames, exportsMap, declMeta };
 }
 
-function findEnclosingCallable(node, boundaryTypes) {
-  let p = node.parent;
-  while (p) {
-    if (boundaryTypes.has(p.type)) return p;
-    p = p.parent;
-  }
-  return null;
-}
-
 /**
  * Walks up from a call site looking for the nearest enclosing
  * `const <identName> = '...'` / `const <identName> = \`...\`` in the same or

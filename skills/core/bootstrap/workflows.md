@@ -336,6 +336,14 @@ Step 4 — Doc staleness (URLs already tracked in lastAnalysis.docs)
       child page's version too — re-fetch only the children whose version
       actually changed, not the whole tree.
     → Unchanged: skip.
+    → Fetch fails on access (auth wall, 401/403, or a 404 the token cannot tell
+      from a deleted page): do NOT drop the entry and do NOT repoint it on a
+      guess. Ask the user (wait / fix access / accept a dated gap). A gap is
+      recorded as `status: "access-gap"` + `gapRecordedDate` on the
+      lastAnalysis.docs entry (schema 3.4.1+; older schemas: a history note)
+      and retried on every run. Before suggesting a successor page, read its
+      body: an "archive mirror" stub that points back at the original is not
+      a successor.
 ```
 
 ---
@@ -487,7 +495,8 @@ Update specs/analysis-manifest.json:
   - lastAnalysis.repositories.{repo}.commit → new HEAD SHA  (per updated repo)
   - lastAnalysis.repositories.{repo} → add entry  (per newly onboarded repo)
   - lastAnalysis.docs.{url} → add/update {version, lastFetchedDate, localPath,
-    crawlMode}  (per fetched/re-fetched doc)
+    crawlMode}  (per fetched/re-fetched doc); access failures add
+    {status: "access-gap", gapRecordedDate} (first recorded date is kept)
   - registryFiles → set if not already recorded
   - artifacts.architecture-docs.views[] → add any newly generated views
   - artifacts.{skill}.lastAnalyzedCommit → new SHA  (per skill per repo)

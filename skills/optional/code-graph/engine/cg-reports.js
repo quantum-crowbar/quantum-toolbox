@@ -13,11 +13,9 @@ const path = require('node:path');
 const fs   = require('node:fs');
 const cgConfig = require('./lib/config');
 
-const ROOT         = cgConfig.root;
 const DB_PATH      = cgConfig.dbPath;
 const STATS_PATH   = cgConfig.statsPath;
 const SUMMARY_PATH = cgConfig.summaryPath;
-const CODE_DIR     = cgConfig.codeDir;
 const DOCS_DIR     = cgConfig.docsDir;
 const REPORTS_DIR  = path.join(DOCS_DIR, 'reports');
 const ANALYSIS_DIR = path.join(DOCS_DIR, 'analysis');

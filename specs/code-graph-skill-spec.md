@@ -2,6 +2,8 @@
 
 Function-level call graph analysis with adaptive storage backend.
 
+> **Superseded in part:** the tooling tiers in this spec put type-aware tools first. The decision since 3.4 is tree-sitter only (type-aware tools such as `ts-morph` are out of scope); see [code-graph-engine-spec.md](code-graph-engine-spec.md) and the skill README. Do not use this spec to choose an extractor.
+
 ---
 
 ## Overview

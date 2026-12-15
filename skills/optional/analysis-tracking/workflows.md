@@ -156,10 +156,10 @@ Not all tracked artefacts are markdown documents. Binary and regenerable artefac
   "artifacts": {
     "code-graph": {
       "generatedDate": "2026-04-28",
-      "method": "ts-morph v21 static AST extraction + node:sqlite",
-      "regenerate": "node scripts/cg-extract.js && node scripts/cg-reports.js",
+      "method": "tree-sitter (shared code-graph engine) + node:sqlite",
+      "regenerate": "npm run cg:refresh -- --reports",
       "sourceRepos": ["api-service", "worker-service", "core-lib"],
-      "files": ["libs.sqlite", "consumers.sqlite"],
+      "files": ["code_graph.sqlite"],
       "stats": { "totalNodes": 4200, "resolvedEdges": 18000, "crossRepoCalls": 340 }
     }
   }
@@ -192,7 +192,7 @@ Regenerable artefacts:
   ⚠ code-graph  — generated 2026-04-28, 2 source repos have newer commits
       - api-service    (2 commits since 2026-04-28)
       - worker-service (7 commits since 2026-04-28)
-      regenerate: node scripts/cg-extract.js && node scripts/cg-reports.js
+      regenerate: npm run cg:refresh -- --reports
 
   ✓ code-graph  — current (generated 2026-04-28, all source repos up-to-date)
 ```

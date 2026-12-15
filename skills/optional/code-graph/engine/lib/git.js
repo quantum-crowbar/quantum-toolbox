@@ -2,7 +2,6 @@
 // Repository state used to decide what is stale. execFileSync (no shell) so a repo path can never inject a command.
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const path = require('node:path');
 
 function git(dir, args) {
   return execFileSync('git', ['-C', dir, ...args], {
@@ -28,4 +27,4 @@ function stateKey(state) {
   return state ? (state.dirty ? `${state.sha}+dirty` : state.sha) : null;
 }
 
-module.exports = { repoState, stateKey, repoDir: (codeDir, name) => path.join(codeDir, name) };
+module.exports = { repoState, stateKey };

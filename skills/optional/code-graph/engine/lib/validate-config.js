@@ -23,6 +23,9 @@ function validate(value, schema, path = '') {
       return problems;
     }
   }
+  if ('const' in schema && value !== schema.const) {
+    problems.push({ path: here, message: `must be ${JSON.stringify(schema.const)}` });
+  }
   if (schema.enum && !schema.enum.includes(value)) {
     problems.push({ path: here, message: `"${value}" is not one of ${schema.enum.join(', ')}` });
   }
@@ -43,6 +46,10 @@ function validate(value, schema, path = '') {
   }
   if (Array.isArray(value) && schema.items) {
     value.forEach((v, i) => problems.push(...validate(v, schema.items, `${path}[${i}]`)));
+  }
+  if (schema.if) {
+    const branch = validate(value, schema.if, path).length === 0 ? schema.then : schema.else;
+    if (branch) problems.push(...validate(value, branch, path));
   }
   return problems;
 }

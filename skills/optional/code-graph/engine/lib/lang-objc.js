@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const { dirOf } = require('./registry');
 const { Parser, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_TYPE_ALIAS } = require('./common');
-const path = require('node:path');
 
 const EXTS = ['.m', '.mm'];
 const EXCLUDE_SUFFIXES = ['Tests.m', 'Test.m', 'Tests.mm', 'Test.mm'];

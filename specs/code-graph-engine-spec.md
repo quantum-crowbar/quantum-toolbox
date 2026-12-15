@@ -38,9 +38,8 @@ The `code-graph` skill ships workflows, a checklist and templates, but no code. 
 skills/optional/code-graph/engine/
 ├── package.json              # pinned tree-sitter core + grammars (single install)
 ├── cg-extract.js             # pass 1: per-repo scoped node/edge extraction
-├── cg-cross-repo.js          # pass 2: HTTP, package, Maven, Gradle correlation
-├── cg-mechanisms.js          # pass 3: queues, gRPC, GraphQL, shared DB, config
-├── cg-reports.js             # pass 5: markdown views and reports from the DB
+├── cg-cross-repo.js          # pass 2: HTTP, package, Maven and Kafka correlation, mechanism presence, coverage scorecard
+├── cg-reports.js             # markdown views and reports from the DB
 ├── cg-refresh.js             # incremental driver (stale repos only)
 ├── cg-precision-sample.js    # draw / score precision samples
 ├── cg-confidence.js          # resolution label -> confidence tier
@@ -49,7 +48,8 @@ skills/optional/code-graph/engine/
 │   ├── typing.js             # receiver-type table queries shared by ts, java, kotlin, swift
 │   ├── lang-<id>.js          # one module per language: ts, java, kotlin, swift, go, ruby, objc
 │   ├── native.js             # engine shared by kotlin and swift (language specifics arrive as hooks)
-│   └── registry.js, config.js, engine-hash.js, git.js, mechanisms.js, ...
+│   └── registry.js, config.js, engine-hash.js, git.js, mechanisms.js, toolkit-version.js,
+│       validate-config.js, structure-warning.js
 ├── schema/                   # schema v1 DDL + JSON Schemas
 └── tests/                    # fixtures, unit tests, smoke tests
 ```
@@ -67,17 +67,14 @@ A consuming metarepo keeps only:
 | `paths` | `{ registry, code, graph, docs, manifest }` locations relative to the metarepo root when they differ from the defaults. The registry is found in `specs/repos.json`, else `repos.json`. |
 | (registry) | The repo list is the metarepo registry: `{repositories:[...]}`, `{repos:[...]}` or a bare list. Each entry supplies `name` (or `service_name`) and where it lives under `code/` (`path`, else `localPath`, else the name, so nested layouts work). Optional: `language`, `tags[]`, `domains[]`, `graphExcludePrefixes[]`. |
 | `exclude` | Directory and glob excludes added to the engine defaults. |
-| `languages` | Optional allow-list. Default: all supported. |
 | `frameworkAllowlist` | `{ "<lang>": ["name"] }` extra framework/SDK call names classified `external-package`, appended to the engine defaults. |
 | `entryDecorators` | `["Name"]` extra TypeScript decorators that mark an entry point. |
 | `packageScopeMap` | `{ "@scope/name": "repo" }` explicit package-to-repo links for the import correlation. |
 | `localPasses` | `[{ name, command, args, reason }]` declared project-specific tools run by `cg-refresh` after the cross-repo pass (no shell, user privileges: review changes like `package.json` scripts). Listed as declared exceptions in the structure notice. |
-| `routeFrameworks` | Route and entry-point detectors to enable per language (for example Express-style typed routers, Spring, Rails). |
-| `httpBaseUrls` | Map of client base-URL pattern to target repo, for HTTP correlation. |
-| `frameworkAllowlist` | Extra framework calls that are not unresolved (appended to engine defaults). |
 | `extraLanguages` | `{ "<repo>": ["objc"] }` — languages to extract in addition to the repo's primary one (mixed-language repos). |
 | `ignoreLanguages` / `languageGapThreshold` | Languages left out of the language-coverage gaps; minimum file count (default 25) for a language to count as present. |
-| `coverage` | `{ "mode": "ask" }` (ask at run time), `"off"`, or `"on"`. |
+
+Not implemented in 3.4 (the engine hardcodes them today; each needs a measured case before it gets a slot): per-language route-framework switches, HTTP base-URL mapping for service-name correlation, and a language allow-list. Test coverage is not collected by the engine; a project that wants it runs its own tool as a declared `localPass` and fills `nodes.is_tested` / `test_coverage_pct`.
 
 The config file is the only place consumer-specific knowledge may live, and it is validated against `engine/schema/code-graph.config.schema.json`. The engine prints an advisory **structure notice** (never blocking) when it finds a local `scripts/cg-*.js` fork, no config, an invalid config, or a legacy database layout; the notice states the preferred structure and why: shared structure keeps knowledge reusable across metarepos. Silence it with `--quiet` or `CG_QUIET=1`. The engine must not contain organisation-specific names, URLs or hosts.
 
@@ -181,7 +178,7 @@ Candidate direction: improve extraction so fewer calls fall through to name-only
 
 ## Test coverage (optional)
 
-Populating `is_tested` and `test_coverage_pct` requires installing dependencies and running each repo's test suite. With `coverage.mode = "ask"` the workflow asks before doing so and never runs it silently.
+Populating `is_tested` and `test_coverage_pct` requires installing dependencies and running each repo's test suite. The workflow asks before doing so and never runs it silently; the engine itself collects nothing here (see the `localPasses` slot).
 
 ---
 
