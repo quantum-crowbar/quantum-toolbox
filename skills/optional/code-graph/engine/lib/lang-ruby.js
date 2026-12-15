@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const { dirOf } = require('./registry');
 const { Parser, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS } = require('./common');
-const path = require('node:path');
 
 const EXTS = ['.rb', '.rake'];
 const EXCLUDE_SUFFIXES = ['_spec.rb', '_test.rb'];

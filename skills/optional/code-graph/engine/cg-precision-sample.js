@@ -27,7 +27,6 @@ const DB_PATH = cgConfig.dbPath;
 const SAMPLE_PATH = cgConfig.precisionSamplePath;
 const STATS_PATH = cgConfig.statsPath;
 const MANIFEST_PATH = cgConfig.manifestPath;
-const REPOS_JSON = cgConfig.reposJsonPath;
 
 const argv = process.argv.slice(2);
 const mode = argv[0];

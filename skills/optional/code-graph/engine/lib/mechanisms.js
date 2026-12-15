@@ -3,7 +3,6 @@
 // compares what exists against what the engine extracts instead of assuming it.
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
-const path = require('node:path');
 
 // extracted: the engine has a correlation pass that turns this mechanism into repo-to-repo edges.
 const MECHANISMS = [
