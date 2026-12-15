@@ -144,3 +144,42 @@ test('a legacy-schema database plans a full extraction instead of crashing', () 
     assert.match(scoped.stderr, /run a full extraction/);
   } finally { m.cleanup(); }
 });
+
+test('a change to an extraction-affecting config key makes repos stale; a reports-only key does not', () => {
+  const m = makeMetarepo(fixtures);
+  try {
+    fullRun(m.root);
+    const cfg = path.join(m.root, 'code-graph.config.json');
+
+    fs.writeFileSync(cfg, JSON.stringify({ knownGaps: { repos: [], languages: [], mechanisms: ['note'] } }));
+    assert.match(run(m.root, 'cg-refresh.js', ['--dry-run']).stdout, /Graph is up to date/);
+
+    fs.writeFileSync(cfg, JSON.stringify({ exclude: ['somethingNew'] }));
+    const plan = run(m.root, 'cg-refresh.js', ['--dry-run']);
+    for (const n of NAMES) assert.match(plan.stdout, new RegExp(`\\b${n}\\b`));
+  } finally { m.cleanup(); }
+});
+
+test('adding a repo to the registry does not make the other repos stale', () => {
+  const m = makeMetarepo(fixtures);
+  try {
+    fullRun(m.root);
+    const reg = path.join(m.root, 'specs', 'repos.json');
+    const data = JSON.parse(fs.readFileSync(reg, 'utf8'));
+    data.repositories.push({ name: 'notCloned', cloneUrl: 'git@example.com:org/notCloned.git', localPath: 'code/notCloned' });
+    fs.writeFileSync(reg, JSON.stringify(data));
+    assert.match(run(m.root, 'cg-refresh.js', ['--dry-run']).stdout, /Graph is up to date/);
+  } finally { m.cleanup(); }
+});
+
+test('nodes carry nullable coverage columns for an optional local pass', () => {
+  const m = makeMetarepo(fixtures);
+  try {
+    fullRun(m.root);
+    const db = openGraph(m.root);
+    const cols = db.prepare("SELECT name FROM pragma_table_info('nodes')").all().map(c => c.name);
+    assert.ok(cols.includes('is_tested') && cols.includes('test_coverage_pct'));
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM nodes WHERE is_tested IS NOT NULL').get().n, 0);
+    db.close();
+  } finally { m.cleanup(); }
+});

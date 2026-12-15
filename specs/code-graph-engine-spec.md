@@ -59,13 +59,14 @@ A consuming metarepo keeps only:
 
 | Field | Purpose |
 |-------|---------|
-| `repos` | Source of repo list. Default: the metarepo registry (`specs/repos.json`). Each repo supplies `name`, `localPath`, optional `tags[]`. |
+| `paths` | `{ registry, code, graph, docs, manifest }` locations relative to the metarepo root when they differ from the defaults. The registry is found in `specs/repos.json`, else `repos.json`. |
+| (registry) | The repo list is the metarepo registry: `{repositories:[...]}`, `{repos:[...]}` or a bare list. Each entry supplies `name` (or `service_name`) and where it lives under `code/` (`path`, else `localPath`, else the name, so nested layouts work). Optional: `language`, `tags[]`, `domains[]`, `graphExcludePrefixes[]`. |
 | `exclude` | Directory and glob excludes added to the engine defaults. |
 | `languages` | Optional allow-list. Default: all supported. |
 | `frameworkAllowlist` | `{ "<lang>": ["name"] }` extra framework/SDK call names classified `external-package`, appended to the engine defaults. |
 | `entryDecorators` | `["Name"]` extra TypeScript decorators that mark an entry point. |
 | `packageScopeMap` | `{ "@scope/name": "repo" }` explicit package-to-repo links for the import correlation. |
-| `localPasses` | `[{ name, command, args, reason }]` declared project-specific tools run by `cg-refresh` after the cross-repo pass (no shell). Listed as declared exceptions in the structure notice. |
+| `localPasses` | `[{ name, command, args, reason }]` declared project-specific tools run by `cg-refresh` after the cross-repo pass (no shell, user privileges: review changes like `package.json` scripts). Listed as declared exceptions in the structure notice. |
 | `routeFrameworks` | Route and entry-point detectors to enable per language (for example Express-style typed routers, Spring, Rails). |
 | `httpBaseUrls` | Map of client base-URL pattern to target repo, for HTTP correlation. |
 | `frameworkAllowlist` | Extra framework calls that are not unresolved (appended to engine defaults). |

@@ -17,9 +17,21 @@ const config = {
 config.knownGaps = { repos: [], languages: [], mechanisms: [], ...(user.knownGaps || {}) };
 config.reports = { exampleRepo: null, sreCrossReference: null, ...(user.reports || {}) };
 
-const codeDir = path.resolve(process.env.CG_CODE_DIR || path.join(root, 'code'));
-const graphDir = path.resolve(process.env.CG_GRAPH_DIR || path.join(root, 'code_graph'));
-const docsDir = path.resolve(process.env.CG_DOCS_DIR || path.join(root, 'docs', 'architecture-docs'));
+// Locations: environment variable, then the config `paths` slot, then the common layout.
+const paths = user.paths || {};
+const at = (env, key, ...fallback) => path.resolve(env || (paths[key] ? path.join(root, paths[key]) : path.join(root, ...fallback)));
+const codeDir = at(process.env.CG_CODE_DIR, 'code', 'code');
+const graphDir = at(process.env.CG_GRAPH_DIR, 'graph', 'code_graph');
+const docsDir = at(process.env.CG_DOCS_DIR, 'docs', 'docs', 'architecture-docs');
+
+// The registry sits in specs/repos.json or repos.json depending on the metarepo; first one that exists wins.
+const registryCandidates = [
+  process.env.CG_REPOS_JSON && path.resolve(process.env.CG_REPOS_JSON),
+  paths.registry && path.join(root, paths.registry),
+  path.join(root, 'specs', 'repos.json'),
+  path.join(root, 'repos.json'),
+].filter(Boolean);
+const reposJsonPath = registryCandidates.find(p => fs.existsSync(p)) || registryCandidates[0];
 
 module.exports = {
   config,
@@ -33,6 +45,6 @@ module.exports = {
   summaryPath: path.join(graphDir, 'extraction-summary.json'),
   statsPath: path.join(graphDir, 'stats.json'),
   precisionSamplePath: path.join(graphDir, 'precision-sample.json'),
-  manifestPath: path.resolve(process.env.CG_MANIFEST || path.join(root, 'specs', 'analysis-manifest.json')),
-  reposJsonPath: path.resolve(process.env.CG_REPOS_JSON || path.join(root, 'specs', 'repos.json')),
+  manifestPath: at(process.env.CG_MANIFEST, 'manifest', 'specs', 'analysis-manifest.json'),
+  reposJsonPath,
 };

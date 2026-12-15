@@ -63,15 +63,15 @@ const EXCLUDE_DIRS = new Set([
 // extension group with the most source files; repos without source (assets only) are skipped. The optional
 // "graphExcludePrefixes" field lists path prefixes inside a repo that are build tooling, not app code.
 const LANG_EXTS = { ts: ['.ts', '.tsx', '.js', '.jsx'], java: ['.java'], kotlin: ['.kt'], swift: ['.swift'], go: ['.go'], ruby: RUBY_EXTS, objc: OBJC_EXTS };
-const REPOS_JSON_PATH = cgConfig.reposJsonPath;
+const registry = require('./lib/registry');
+const dirOf = registry.dirOf;
 const REPO_EXCLUDE_PREFIXES = {};
 const REPOS = loadRepos();
 
 function loadRepos() {
-  const entries = JSON.parse(fs.readFileSync(REPOS_JSON_PATH, 'utf-8')).repositories;
   const out = [];
-  for (const r of entries) {
-    const dir = path.join(CODE_DIR, r.name);
+  for (const r of registry.entries) {
+    const dir = r.dir;
     if (!fs.existsSync(dir)) continue;
     let lang = r.language || null;
     if (!lang) {
@@ -244,7 +244,9 @@ CREATE TABLE nodes (
   extraction_method     TEXT DEFAULT 'static',
   tags                  TEXT DEFAULT '[]',
   route_method          TEXT DEFAULT NULL,
-  route_path            TEXT DEFAULT NULL
+  route_path            TEXT DEFAULT NULL,
+  is_tested             INTEGER DEFAULT NULL,   -- reserved: filled by an optional local coverage pass
+  test_coverage_pct     REAL DEFAULT NULL       -- reserved: filled by an optional local coverage pass
 );
 
 CREATE TABLE edges (
@@ -996,7 +998,7 @@ function calleeName(exprNode) {
 }
 
 function processTsRepo(repoName, db, ins) {
-  const repoDir = path.join(CODE_DIR, repoName);
+  const repoDir = dirOf(repoName);
   if (!fs.existsSync(repoDir)) {
     process.stdout.write(`\n  ⚠ ${repoName}: not found, skipping\n`);
     return;
@@ -1482,7 +1484,7 @@ const JAVA_STDLIB_MEMBERS = new Set([
 ]);
 
 function processJavaRepo(repoName, db, ins) {
-  const repoDir = path.join(CODE_DIR, repoName);
+  const repoDir = dirOf(repoName);
   if (!fs.existsSync(repoDir)) {
     process.stdout.write(`\n  ⚠ ${repoName}: not found, skipping\n`);
     return;
@@ -2106,7 +2108,7 @@ function typeOfExpr(n, cx) {
 }
 
 function processCLikeRepo(repoName, db, ins, opts) {
-  const repoDir = path.join(CODE_DIR, repoName);
+  const repoDir = dirOf(repoName);
   if (!fs.existsSync(repoDir)) {
     process.stdout.write(`\n  ⚠ ${repoName}: not found, skipping\n`);
     return;
@@ -2417,7 +2419,7 @@ function collectDeclsGo(fileRoot, repoName, fp) {
 }
 
 function processGoRepo(repoName, db, ins) {
-  const repoDir = path.join(CODE_DIR, repoName);
+  const repoDir = dirOf(repoName);
   if (!fs.existsSync(repoDir)) {
     process.stdout.write(`\n  ⚠ ${repoName}: not found, skipping\n`);
     return { nodeCount: 0, edgeCount: 0 };
@@ -2559,7 +2561,7 @@ function computeEdgeResolutionCoverage(db, repos) {
 function preflightSizeEstimate() {
   let fileCount = 0;
   for (const { name, lang } of REPOS) {
-    const repoDir = path.join(CODE_DIR, name);
+    const repoDir = dirOf(name);
     if (!fs.existsSync(repoDir)) continue;
     const exts = LANG_EXTS[lang] || LANG_EXTS.ts;
     const excl = lang === 'java' ? JAVA_EXCLUDE_SUFFIXES
@@ -2588,7 +2590,7 @@ function preflightSizeEstimate() {
 // Language processors share the same insert statements; a repo may run several (primary plus configured extras).
 function processRepoLanguage(lang, name, db, ins) {
   const ctx = {
-    Parser, CODE_DIR, collectFiles, cov, parseSource, rel, nid, calcTags,
+    Parser, CODE_DIR, dirOf, collectFiles, cov, parseSource, rel, nid, calcTags,
     REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS,
   };
   if (lang === 'java') return processJavaRepo(name, db, ins);
@@ -2636,8 +2638,7 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   const hash = engineHash();
   const known = new Set(REPOS.map(r => r.name));
-  const registryNames = fs.existsSync(REPOS_JSON_PATH)
-    ? new Set(JSON.parse(fs.readFileSync(REPOS_JSON_PATH, 'utf-8')).repositories.map(r => r.name)) : new Set();
+  const registryNames = new Set(registry.names);
   for (const n of args.repos || []) {
     if (!known.has(n) && !registryNames.has(n)) throw new Error(`Unknown repo "${n}" (not in the registry)`);
   }
@@ -2645,7 +2646,7 @@ function main() {
   const targets = scoped || REPOS;
 
   // A tree with tracked edits cannot be described by its commit SHA, so refuse unless explicitly allowed.
-  const states = new Map(targets.map(r => [r.name, repoState(path.join(CODE_DIR, r.name))]));
+  const states = new Map(targets.map(r => [r.name, repoState(dirOf(r.name))]));
   const dirty = [...states].filter(([, st]) => st && st.dirty).map(([n]) => n);
   if (dirty.length && !args.allowDirty) {
     throw new Error(`Tracked local changes in: ${dirty.join(', ')}. Commit or stash them, or pass --allow-dirty.`);
@@ -2682,38 +2683,36 @@ function main() {
   const setMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
   setMeta.run('schemaVersion', SCHEMA_VERSION);
 
-  // Populate repos table from specs/repos.json
-  const reposJsonPath = REPOS_JSON_PATH;
-  if (fs.existsSync(reposJsonPath)) {
-    const reposData = JSON.parse(fs.readFileSync(reposJsonPath, 'utf-8'));
+  // Populate the repos table from the registry (specs/repos.json or repos.json, any supported shape)
+  if (fs.existsSync(cgConfig.reposJsonPath)) {
     const insRepo = db.prepare(`INSERT INTO repos
       (name, description, project, domains, tags, is_external, local_path, browse_url, clone_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(name) DO UPDATE SET description=excluded.description, project=excluded.project,
         domains=excluded.domains, tags=excluded.tags, is_external=excluded.is_external,
         local_path=excluded.local_path, browse_url=excluded.browse_url, clone_url=excluded.clone_url`);
-    for (const repo of reposData.repositories) {
-      const domains = repo.domains || [];
+    for (const repo of registry.entries) {
+      const domains = repo.domains;
       const isExternal = domains.includes('external') ? 1 : 0;
       // Registry "domains" become domain:<x> tags ("external" stays bare); explicit "tags" pass through.
-      const tags = [...new Set([...(repo.tags || []), ...domains.map(d => (d === 'external' ? d : `domain:${d}`))])];
+      const tags = [...new Set([...repo.tags, ...domains.map(d => (d === 'external' ? d : `domain:${d}`))])];
       insRepo.run(
         repo.name,
-        repo.description || '',
-        repo.project || '',
+        repo.description,
+        repo.project,
         JSON.stringify(domains),
         JSON.stringify(tags),
         isExternal,
-        repo.localPath || '',
-        repo.browseUrl || '',
-        repo.cloneUrl || ''
+        repo.localPath,
+        repo.browseUrl,
+        repo.cloneUrl
       );
     }
     if (args.refresh) {
-      const names = new Set(reposData.repositories.map(r => r.name));
+      const names = new Set(registry.names);
       for (const { name } of db.prepare('SELECT name FROM repos').all()) if (!names.has(name)) purgeRepo(db, name, true);
     }
-    console.log(`  Loaded ${reposData.repositories.length} repos from ${path.relative(ROOT, reposJsonPath)}\n`);
+    console.log(`  Loaded ${registry.entries.length} repos from ${path.relative(ROOT, cgConfig.reposJsonPath)}\n`);
   }
 
   // Wrappers keep the existing `ins.edge.run(...)` / `ins.unres.run(...)` call shape: edges take the
@@ -2758,12 +2757,12 @@ function main() {
     for (const l of [lang, ...extra.filter(x => x !== lang)]) processRepoLanguage(l, name, db, ins);
     const c = cov(name);
     insCov.run(name, c.discovered, c.readFailed, c.parseFailed, c.withSyntaxErrors, c.withNodes);
-    updRepo.run(lang, stateKey(states.get(name)), hash, new Date().toISOString(), name);
+    updRepo.run(lang, stateKey(states.get(name)), engineHash(name), new Date().toISOString(), name);
   }
-  const noSource = [...registryNames].filter(n => !known.has(n) && fs.existsSync(path.join(CODE_DIR, n))
+  const noSource = [...registryNames].filter(n => !known.has(n) && fs.existsSync(dirOf(n))
     && (!args.refresh || (args.repos || []).includes(n)));
   for (const name of noSource) {
-    updRepo.run(null, stateKey(repoState(path.join(CODE_DIR, name))), hash, new Date().toISOString(), name);
+    updRepo.run(null, stateKey(repoState(dirOf(name))), engineHash(name), new Date().toISOString(), name);
   }
   setMeta.run('engineHash', hash);
   setMeta.run('lastRunMode', args.refresh ? 'refresh' : 'full');

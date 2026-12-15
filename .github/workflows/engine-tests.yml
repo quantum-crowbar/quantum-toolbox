@@ -1,0 +1,30 @@
+name: Code-graph engine tests
+
+on:
+  push:
+    branches: [main]
+    paths: ['skills/optional/code-graph/engine/**', '.github/workflows/engine-tests.yml']
+  pull_request:
+    branches: [main]
+    paths: ['skills/optional/code-graph/engine/**', '.github/workflows/engine-tests.yml']
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.13.0 is the declared floor in engine/package.json ("engines"); the others are current LTS lines.
+        node: ['22.13.0', '22', '24']
+    defaults:
+      run:
+        working-directory: skills/optional/code-graph/engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install (tree-sitter grammars build native addons)
+        run: npm install --no-audit --no-fund
+      - name: Test
+        run: npm test

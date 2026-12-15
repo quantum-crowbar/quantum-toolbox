@@ -26,24 +26,36 @@ function writeFiles(dir, files) {
 }
 
 // repos: { name: { language, domains?, tags?, files: { 'src/a.ts': '...' } } }
-function makeMetarepo(repos, config = {}) {
+// layout.registry: 'specs' ({repositories} in specs/repos.json, default), 'root' ({repos} in repos.json,
+// no language field) or 'list' (bare list of service_name/service_repo in repos.json);
+// layout.nested puts every repo under code/group/<name> (registry "path" says where).
+function makeMetarepo(repos, config = {}, layout = {}) {
+  const style = layout.registry || 'specs';
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-test-'));
   fs.mkdirSync(path.join(root, 'specs'), { recursive: true });
-  const registry = { repositories: [] };
+  const rel = name => (layout.nested ? `group/${name}` : name);
+  const entries = [];
   for (const [name, def] of Object.entries(repos)) {
-    const dir = path.join(root, 'code', name);
+    const dir = path.join(root, 'code', rel(name));
     writeFiles(dir, def.files);
     git(dir, 'init', '-q');
     git(dir, 'add', '-A');
     git(dir, 'commit', '-q', '-m', 'init');
-    registry.repositories.push({
-      name, language: def.language, domains: def.domains || [], tags: def.tags || [],
-      localPath: `code/${name}`, cloneUrl: `git@example.com:org/${name}.git`,
-    });
+    const url = `git@example.com:org/${name}.git`;
+    if (style === 'specs') {
+      entries.push({ name, language: def.language, domains: def.domains || [], tags: def.tags || [],
+        localPath: `code/${rel(name)}`, cloneUrl: url });
+    } else if (style === 'root') {
+      entries.push({ name, path: rel(name), url, defaultBranch: 'main', description: '' });
+    } else {
+      entries.push({ service_name: name, service_repo: url, service_description: '' });
+    }
   }
-  fs.writeFileSync(path.join(root, 'specs', 'repos.json'), JSON.stringify(registry));
+  if (style === 'specs') fs.writeFileSync(path.join(root, 'specs', 'repos.json'), JSON.stringify({ repositories: entries }));
+  else if (style === 'root') fs.writeFileSync(path.join(root, 'repos.json'), JSON.stringify({ repos: entries }));
+  else fs.writeFileSync(path.join(root, 'repos.json'), JSON.stringify(entries));
   fs.writeFileSync(path.join(root, 'code-graph.config.json'), JSON.stringify(config));
-  return { root, repoDir: name => path.join(root, 'code', name), cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+  return { root, repoDir: name => path.join(root, 'code', rel(name)), cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
 function commit(repoDir, files, msg = 'change') {

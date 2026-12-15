@@ -6,6 +6,18 @@
   "additionalProperties": false,
   "properties": {
     "_comment": { "type": "string" },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "registry": { "type": "string" },
+        "code": { "type": "string" },
+        "graph": { "type": "string" },
+        "docs": { "type": "string" },
+        "manifest": { "type": "string" }
+      },
+      "description": "Locations relative to the metarepo root when they differ from the defaults: registry (default specs/repos.json, else repos.json), code (code), graph (code_graph), docs (docs/architecture-docs), manifest (specs/analysis-manifest.json). The registry may be {repositories:[...]}, {repos:[...]} or a bare list; each entry's directory under code/ comes from its path (or localPath), else its name."
+    },
     "exclude": {
       "type": "array",
       "items": { "type": "string" },
@@ -57,7 +69,7 @@
           "reason": { "type": "string" }
         }
       },
-      "description": "Declared project-specific tools run by cg-refresh after the cross-repo pass (no shell). Each one is a declared exception to the shared structure and is listed in the structure warning."
+      "description": "Declared project-specific tools run by cg-refresh after the cross-repo pass (no shell, with the user's privileges). Each one is a declared exception to the shared structure and is listed in the structure warning. Review changes to this key like changes to package.json scripts."
     },
     "knownGaps": {
       "type": "object",

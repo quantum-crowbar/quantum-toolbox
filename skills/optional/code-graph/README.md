@@ -86,7 +86,9 @@ The skill ships a runnable engine (`engine/`) so every project extracts with the
 | `... engine/cg-reports.js` | View 09 and the reports |
 | `... engine/cg-precision-sample.js draw \| score` | Stratified, seeded precision sample |
 
-Languages: TypeScript/JavaScript, Java, Kotlin, Swift, Objective-C, Go, Ruby, all through tree-sitter. Edges carry a `resolution` label and a confidence tier; a repo's `commit_sha` and the engine hash decide what a refresh re-extracts.
+Languages: TypeScript/JavaScript, Java, Kotlin, Swift, Objective-C, Go, Ruby, all through tree-sitter. Edges carry a `resolution` label and a confidence tier; a repo's `commit_sha` and the engine hash decide what a refresh re-extracts (the hash covers the extractor sources and the extraction-affecting config, not reports).
+
+Config slots (all optional, validated by `engine/schema/code-graph.config.schema.json`): `paths` (registry, code, graph, docs, manifest locations), `exclude`, `extraLanguages`, `ignoreLanguages`, `languageGapThreshold`, `frameworkAllowlist`, `entryDecorators`, `packageScopeMap`, `localPasses` (declared project tools; they run with the user's privileges, so review changes like `package.json` scripts), `knownGaps`, `reports`. The registry is `specs/repos.json` or `repos.json` in any of three shapes (`{repositories}`, `{repos}`, bare list); a repo's folder under `code/` comes from its `path` or `localPath`, else its name.
 
 ---
 

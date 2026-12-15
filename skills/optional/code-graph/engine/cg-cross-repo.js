@@ -48,7 +48,7 @@ const ROOT = cgConfig.root;
 const CODE_DIR = cgConfig.codeDir;
 const DB_PATH = cgConfig.dbPath;
 const STATS_PATH = cgConfig.statsPath;
-const REPOS_JSON_PATH = cgConfig.reposJsonPath;
+const registry = require('./lib/registry');
 const MANIFEST_PATH = cgConfig.manifestPath;
 
 const EXCLUDE_DIRS = new Set([
@@ -222,12 +222,10 @@ function runHttpCorrelation(db) {
  */
 function buildPackageNameToRepoMap() {
   const map = new Map(); // packageName -> repoName
-  const repoDirs = fs.readdirSync(CODE_DIR, { withFileTypes: true })
-    .filter(e => e.isDirectory())
-    .map(e => e.name);
+  const repoDirs = registry.cloned().map(e => e.name);
 
   for (const repoName of repoDirs) {
-    const repoRoot = path.join(CODE_DIR, repoName);
+    const repoRoot = registry.dirOf(repoName);
     (function walk(dir, depth) {
       if (depth > 5) return;
       let entries;
@@ -316,7 +314,7 @@ function runMavenCorrelation(db, repoDirs, byRepoPair) {
   const poms = new Map(); // repo -> [{abs, deps}]
   for (const repo of repoDirs) {
     const list = [];
-    for (const abs of collectPoms(path.join(CODE_DIR, repo))) {
+    for (const abs of collectPoms(registry.dirOf(repo))) {
       let text;
       try { text = fs.readFileSync(abs, 'utf8'); } catch { continue; }
       const p = parsePom(text);
@@ -333,7 +331,7 @@ function runMavenCorrelation(db, repoDirs, byRepoPair) {
         const toRepo = coordToRepo.get(coord);
         if (!toRepo || toRepo === fromRepo) continue;
         const key = `${fromRepo}::${toRepo}::${coord}`;
-        if (!agg.has(key)) agg.set(key, { poms: 0, sample: rel(abs, path.join(CODE_DIR, fromRepo)) });
+        if (!agg.has(key)) agg.set(key, { poms: 0, sample: rel(abs, registry.dirOf(fromRepo)) });
         agg.get(key).poms++;
       }
     }
@@ -359,16 +357,14 @@ function runImportCorrelation(db) {
   for (const [pkg, repo] of Object.entries(cgConfig.config.packageScopeMap || {})) pkgToRepo.set(pkg, repo);
   console.log(`  package.json files indexed (ground truth): ${pkgToRepo.size}`);
 
-  const repoDirs = fs.readdirSync(CODE_DIR, { withFileTypes: true })
-    .filter(e => e.isDirectory())
-    .map(e => e.name);
+  const repoDirs = registry.cloned().map(e => e.name);
 
   const parser = new Parser();
   // key: `${fromRepo}::${toRepo}::${pkg}` -> { count: Set<file>, sample }
   const agg = new Map();
 
   for (const fromRepo of repoDirs) {
-    const repoDir = path.join(CODE_DIR, fromRepo);
+    const repoDir = registry.dirOf(fromRepo);
     const files = collectTsFiles(repoDir);
     for (const abs of files) {
       let src;
@@ -502,9 +498,7 @@ function runKafkaCorrelation(db) {
 
   console.log(`\n  Pass 3 \u2014 Kafka topic (queue) correlation`);
 
-  const repoDirs = fs.readdirSync(CODE_DIR, { withFileTypes: true })
-    .filter(e => e.isDirectory())
-    .map(e => e.name);
+  const repoDirs = registry.cloned().map(e => e.name);
 
   // repo -> { propName -> literal } (last-segment-of-identifier resolution)
   const constsByRepo = new Map();
@@ -523,7 +517,7 @@ function runKafkaCorrelation(db) {
   let filesScanned = 0;
   const filesByRepo = new Map();
   for (const repo of repoDirs) {
-    const files = collectSourceFiles(path.join(CODE_DIR, repo), ['.ts', '.tsx', '.js', '.java']);
+    const files = collectSourceFiles(registry.dirOf(repo), ['.ts', '.tsx', '.js', '.java']);
     filesByRepo.set(repo, files);
     filesScanned += files.length;
 
@@ -666,13 +660,13 @@ function runKafkaCorrelation(db) {
 function computeCoverageScorecard(db, { httpResult, importResult, kafkaResult }) {
   // repoCoverage: repos analyzed (code-graph REPOS, i.e. nodes.repo distinct) /
   // repos tracked in specs/repos.json.
-  const trackedRepos = JSON.parse(fs.readFileSync(REPOS_JSON_PATH, 'utf8')).repositories;
+  const trackedRepos = registry.entries;
   const analyzedRepos = db.prepare('SELECT DISTINCT repo FROM nodes').all().map(r => r.repo);
   const repoCoveragePct = Math.round((analyzedRepos.length / trackedRepos.length) * 100);
   const repoGaps = trackedRepos
     .filter(r => !analyzedRepos.includes(r.name))
     .map(r => {
-      const repoDir = path.join(CODE_DIR, r.name);
+      const repoDir = r.dir;
       if (!fs.existsSync(repoDir)) {
         return `${r.name} excluded \u2014 not cloned locally (access-blocked or not yet cloned); re-run after cloning`;
       }
@@ -720,7 +714,7 @@ function computeCoverageScorecard(db, { httpResult, importResult, kafkaResult })
   if (importResult.rows > 0) present.push({ key: 'import', extracted: true, repos: [] });
   const httpPresent = db.prepare('SELECT (SELECT COUNT(*) FROM http_calls) + (SELECT COUNT(*) FROM nodes WHERE route_path IS NOT NULL) n').get().n;
   if (httpPresent > 0) present.push({ key: 'http', extracted: true, repos: [] });
-  present.push(...detectMechanismPresence(CODE_DIR, repoNames));
+  present.push(...detectMechanismPresence(registry.dirOf, repoNames));
 
   const mechanismGaps = [];
   for (const m of present.filter(x => !x.extracted)) {

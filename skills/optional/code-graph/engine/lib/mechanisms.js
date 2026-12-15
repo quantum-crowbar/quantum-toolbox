@@ -22,10 +22,10 @@ const MECHANISMS = [
 ];
 
 // Repos (by name) whose tracked files match `pattern`. execFileSync, no shell.
-function reposMatching(codeDir, repoNames, pattern, pathspec) {
+function reposMatching(dirOf, repoNames, pattern, pathspec) {
   const hits = [];
   for (const name of repoNames) {
-    const dir = path.join(codeDir, name);
+    const dir = dirOf(name);
     if (!fs.existsSync(dir)) continue;
     try {
       const out = execFileSync('git', ['-C', dir, 'grep', '-l', '-I', '-E', '-e', pattern, ...(pathspec ? ['--', ...pathspec] : [])], {
@@ -38,9 +38,9 @@ function reposMatching(codeDir, repoNames, pattern, pathspec) {
 }
 
 // -> [{ key, extracted, repos: [names with evidence] }] for mechanisms with evidence in at least one repo
-function detectPresence(codeDir, repoNames) {
+function detectPresence(dirOf, repoNames) {
   return MECHANISMS
-    .map(m => ({ key: m.key, extracted: m.extracted, repos: reposMatching(codeDir, repoNames, m.pattern, m.pathspec) }))
+    .map(m => ({ key: m.key, extracted: m.extracted, repos: reposMatching(dirOf, repoNames, m.pattern, m.pathspec) }))
     .filter(m => m.repos.length > 0);
 }
 

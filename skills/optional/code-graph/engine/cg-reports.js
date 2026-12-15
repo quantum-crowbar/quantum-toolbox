@@ -39,7 +39,7 @@ function gitLastModified(repo, filePath) {
   if (gitDateCache.has(key)) return gitDateCache.get(key);
   let date = null;
   try {
-    const repoDir = path.join(CODE_DIR, repo);
+    const repoDir = require('./lib/registry').dirOf(repo);
     const out = execFileSync(
       'git', ['log', '-1', '--format=%cd', '--date=short', '--', filePath],
       { cwd: repoDir, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }

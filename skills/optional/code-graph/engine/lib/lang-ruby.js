@@ -182,7 +182,7 @@ function processRubyRepo(ctx, repoName, db, ins) {
   let Ruby;
   try { Ruby = require('tree-sitter-ruby'); } catch { throw new Error('tree-sitter-ruby is not installed; add it to the metarepo dependencies (see engine/package.json)'); }
 
-  const repoDir = path.join(CODE_DIR, repoName);
+  const repoDir = ctx.dirOf(repoName);
   if (!fs.existsSync(repoDir)) {
     process.stdout.write(`\n  \u26a0 ${repoName}: not found, skipping\n`);
     return { nodeCount: 0, edgeCount: 0 };

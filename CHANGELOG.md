@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tree-sitter-ruby@^0.23.1`. The objc grammar declares a newer core peer; the engine `package.json`
   carries an `overrides` entry so a single install works. The grammar smoke test is the gate.
 
+- **Registry and layout tolerance**: the registry is found in `specs/repos.json` or `repos.json` (or `paths.registry`) and may be `{repositories}`, `{repos}` or a bare list; each repo's directory comes from its `path`/`localPath`, so nested layouts (`code/backend/<repo>`) work. New `paths` config slot. Tests cover all shapes and the nested layout.
+- **Staleness is precise**: the per-repo engine hash covers only the extractor sources, the extraction-affecting config keys (`exclude`, `extraLanguages`, `frameworkAllowlist`, `entryDecorators`) and that repo's own registry fields. Editing reports, the refresh driver or the cross-repo pass, or adding a repo to the registry, no longer re-extracts everything.
+- **Reserved coverage columns**: `nodes.is_tested` and `nodes.test_coverage_pct` (nullable) so a project coverage pass can run as a `localPass` without a schema change.
+- **CI**: `.github/workflows/engine-tests.yml` runs the engine tests on Node 22.13.0 (the declared floor), 22 and 24.
 - **Config schema and structure notice**: `engine/schema/code-graph.config.schema.json` describes every slot; new slots `frameworkAllowlist`, `entryDecorators`, `packageScopeMap` and `localPasses`. The engine prints an advisory notice (never blocking) about local forks, a missing or invalid config and legacy databases, with the reason: shared structure keeps knowledge reusable across metarepos.
 
 ### Changed
