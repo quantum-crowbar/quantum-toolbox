@@ -30,6 +30,10 @@ jobs:
           errors=0
           for dir in skills/optional/*/; do
             skill=$(basename "$dir")
+            # Umbrella skills (sub-skills behind an _index.md) and README-only skills are exempt from the file pair.
+            if [ -f "$dir/_index.md" ] || [ "$skill" = "analysis-tracking" ]; then
+              continue
+            fi
             if [ ! -f "$dir/README.md" ]; then
               echo "MISSING: $dir/README.md"
               errors=$((errors + 1))
