@@ -35,7 +35,7 @@ Fixes found by the first full `/metarepo-upgrade` run on a real metarepo (the lo
 ### Changed
 
 - `lib/validate-config.js` understands `const` and `if` / `then` / `else`, so the manifest schema can be checked in tests.
-- 70 engine tests (12 new for the schema fields, the version reader, the manifest versions and Ruby precision labelling).
+- 70 engine tests (4 new for the schema fields, the version reader, the manifest versions and Ruby precision labelling).
 
 ## [3.4.0] - 2026-12-14
 
