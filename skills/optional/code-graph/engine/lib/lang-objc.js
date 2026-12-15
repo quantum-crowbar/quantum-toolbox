@@ -1,6 +1,8 @@
 'use strict';
 // Objective-C extraction (tree-sitter-objc): methods per @implementation, C functions, message sends.
 const fs = require('node:fs');
+const { dirOf } = require('./registry');
+const { Parser, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_TYPE_ALIAS } = require('./common');
 const path = require('node:path');
 
 const EXTS = ['.m', '.mm'];
@@ -74,13 +76,11 @@ function collectDecls(root, repoName, fp, nid) {
   return decls;
 }
 
-function processObjcRepo(ctx, repoName, db, ins) {
-  const { CODE_DIR, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_TYPE_ALIAS } = ctx;
-  const Parser = ctx.Parser;
+function processObjcRepo(repoName, db, ins) {
   let ObjC;
   try { ObjC = require('tree-sitter-objc'); } catch { throw new Error('tree-sitter-objc is not installed; add it to the metarepo dependencies (see engine/package.json)'); }
 
-  const repoDir = ctx.dirOf(repoName);
+  const repoDir = dirOf(repoName);
   if (!fs.existsSync(repoDir)) {
     process.stdout.write(`\n  \u26a0 ${repoName}: not found, skipping\n`);
     return { nodeCount: 0, edgeCount: 0 };
@@ -174,4 +174,4 @@ function processObjcRepo(ctx, repoName, db, ins) {
   return { nodeCount, edgeCount };
 }
 
-module.exports = { processObjcRepo, EXTS };
+module.exports = { id: 'objc', EXTS, EXCLUDE_SUFFIXES, process: processObjcRepo };

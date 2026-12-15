@@ -38,7 +38,7 @@ function plan() {
     const meta = hasMeta ? db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get() : null;
     if (!meta || meta.v !== SCHEMA_VERSION) return { full: true, why: `schema ${meta ? meta.v : 'unknown'} != ${SCHEMA_VERSION}` };
 
-    const stored = new Map(db.prepare('SELECT name, commit_sha, engine_hash FROM repos').all().map(r => [r.name, r]));
+    const stored = new Map(db.prepare('SELECT name, commit_sha, engine_hash, language FROM repos').all().map(r => [r.name, r]));
     const reg = require('./lib/registry');
     const cloned = reg.cloned().map(e => e.name);
 
@@ -46,7 +46,8 @@ function plan() {
     for (const name of cloned) {
       const row = stored.get(name);
       const key = stateKey(repoState(reg.dirOf(name)));
-      if (!row || row.engine_hash !== engineHash(name) || row.commit_sha !== key) stale.push(name);
+      const langs = row && row.language ? [row.language, ...((cgConfig.config.extraLanguages || {})[name] || [])] : [];
+      if (!row || row.engine_hash !== engineHash(name, langs) || row.commit_sha !== key) stale.push(name);
     }
     const removed = db.prepare('SELECT DISTINCT repo FROM nodes').all().map(r => r.repo).filter(n => !cloned.includes(n));
     return { full: false, stale, removed };

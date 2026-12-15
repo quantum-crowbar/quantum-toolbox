@@ -1,6 +1,8 @@
 'use strict';
 // Ruby extraction (tree-sitter-ruby): classes, modules, methods, Rails and Sinatra routes, Sidekiq workers, Rake tasks.
 const fs = require('node:fs');
+const { dirOf } = require('./registry');
+const { Parser, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS } = require('./common');
 const path = require('node:path');
 
 const EXTS = ['.rb', '.rake'];
@@ -176,13 +178,11 @@ function collectDecls(root, repoName, fp, nid) {
   return { decls, routes };
 }
 
-function processRubyRepo(ctx, repoName, db, ins) {
-  const { CODE_DIR, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS } = ctx;
-  const Parser = ctx.Parser;
+function processRubyRepo(repoName, db, ins) {
   let Ruby;
   try { Ruby = require('tree-sitter-ruby'); } catch { throw new Error('tree-sitter-ruby is not installed; add it to the metarepo dependencies (see engine/package.json)'); }
 
-  const repoDir = ctx.dirOf(repoName);
+  const repoDir = dirOf(repoName);
   if (!fs.existsSync(repoDir)) {
     process.stdout.write(`\n  \u26a0 ${repoName}: not found, skipping\n`);
     return { nodeCount: 0, edgeCount: 0 };
@@ -325,4 +325,4 @@ function processRubyRepo(ctx, repoName, db, ins) {
   return { nodeCount, edgeCount };
 }
 
-module.exports = { processRubyRepo, EXTS };
+module.exports = { id: 'ruby', EXTS, EXCLUDE_SUFFIXES, process: processRubyRepo };

@@ -183,3 +183,31 @@ test('nodes carry nullable coverage columns for an optional local pass', () => {
     db.close();
   } finally { m.cleanup(); }
 });
+
+test('a language extractor edit makes only repos of that language stale', () => {
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const engine = path.resolve(__dirname, '..');
+  const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-engine-copy-'));
+  try {
+    fs.cpSync(engine, copy, { recursive: true, filter: s => !s.includes('node_modules') && !s.includes(`${path.sep}tests`) });
+    const hashes = () => JSON.parse(spawnSync(process.execPath, ['-e', `
+      const { engineHash } = require(${JSON.stringify(path.join(copy, 'lib', 'engine-hash.js'))});
+      console.log(JSON.stringify({ go: engineHash('x', ['go']), ts: engineHash('x', ['ts']), kotlin: engineHash('x', ['kotlin']), none: engineHash('x', []) }));`],
+      { encoding: 'utf8', env: { ...process.env, CG_ROOT: copy } }).stdout);
+    const before = hashes();
+    fs.appendFileSync(path.join(copy, 'lib', 'lang-go.js'), '\n// edit\n');
+    const goEdit = hashes();
+    assert.notEqual(goEdit.go, before.go);
+    assert.equal(goEdit.ts, before.ts);
+    assert.equal(goEdit.kotlin, before.kotlin);
+    assert.equal(goEdit.none, before.none);
+    fs.appendFileSync(path.join(copy, 'lib', 'native.js'), '\n// edit\n');
+    const nativeEdit = hashes();
+    assert.notEqual(nativeEdit.kotlin, goEdit.kotlin);
+    assert.equal(nativeEdit.go, goEdit.go);
+    fs.appendFileSync(path.join(copy, 'cg-extract.js'), '\n// edit\n');
+    const sharedEdit = hashes();
+    for (const k of Object.keys(sharedEdit)) assert.notEqual(sharedEdit[k], nativeEdit[k], k);
+  } finally { fs.rmSync(copy, { recursive: true, force: true }); }
+});

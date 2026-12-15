@@ -44,7 +44,12 @@ skills/optional/code-graph/engine/
 ├── cg-refresh.js             # incremental driver (stale repos only)
 ├── cg-precision-sample.js    # draw / score precision samples
 ├── cg-confidence.js          # resolution label -> confidence tier
-├── lib/                      # shared helpers, per-language modules
+├── lib/
+│   ├── common.js             # shared infrastructure: parser, file discovery, node ids, parse coverage, reason enum
+│   ├── typing.js             # receiver-type table queries shared by ts, java, kotlin, swift
+│   ├── lang-<id>.js          # one module per language: ts, java, kotlin, swift, go, ruby, objc
+│   ├── native.js             # engine shared by kotlin and swift (language specifics arrive as hooks)
+│   └── registry.js, config.js, engine-hash.js, git.js, mechanisms.js, ...
 ├── schema/                   # schema v1 DDL + JSON Schemas
 └── tests/                    # fixtures, unit tests, smoke tests
 ```
@@ -155,7 +160,8 @@ Pinned core: `tree-sitter@0.21.x`. `tree-sitter-cli` is a dev dependency only be
 
 - Refuse to extract from a repo with tracked local changes (the SHA would not describe the code).
 - Validate the SHA format and that the path is a repository root.
-- Store the engine hash (sha256 of the engine files) per repo so a refresh also re-extracts repos last extracted by a different engine version.
+- Store the engine hash per repo: sha256 over the shared extractor files, the source files of the languages the repo is extracted with, the extraction-affecting config and the repo's own registry fields. A refresh re-extracts a repo whose hash changed, so editing one language module re-extracts only repos that use it.
+- Every language module exports `{ id, EXTS, EXCLUDE_SUFFIXES, process(repoName, db, ins) }`; adding a language is one module plus one entry in the engine's language list and the hash table.
 - A full run is the same code with all repos treated as stale.
 
 ## False-edge suppression (not shipped)
