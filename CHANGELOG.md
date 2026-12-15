@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tree-sitter-ruby@^0.23.1`. The objc grammar declares a newer core peer; the engine `package.json`
   carries an `overrides` entry so a single install works. The grammar smoke test is the gate.
 
+- **Config schema and structure notice**: `engine/schema/code-graph.config.schema.json` describes every slot; new slots `frameworkAllowlist`, `entryDecorators`, `packageScopeMap` and `localPasses`. The engine prints an advisory notice (never blocking) about local forks, a missing or invalid config and legacy databases, with the reason: shared structure keeps knowledge reusable across metarepos.
+
 ### Changed
 
 - Engine extraction is tree-sitter only (no type-aware backends). `README.md` states this and keeps the

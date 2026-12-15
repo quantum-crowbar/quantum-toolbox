@@ -103,6 +103,7 @@ const ENTRY_DECORATORS = new Set([
   'MessagePattern', 'EventPattern', 'GrpcMethod',
   'Cron', 'Interval', 'Timeout',
 ]);
+for (const d of cgConfig.config.entryDecorators || []) ENTRY_DECORATORS.add(d);
 
 // Decorator name -> HTTP method, for route_path/route_method extraction
 const HTTP_METHOD_BY_DECORATOR = {
@@ -165,6 +166,9 @@ const FRAMEWORK_ALLOWLIST = {
     'XCTAssertNotNil', 'expectation', 'wait',
   ]),
 };
+for (const [lang, names] of Object.entries(cgConfig.config.frameworkAllowlist || {})) {
+  FRAMEWORK_ALLOWLIST[lang] = new Set([...(FRAMEWORK_ALLOWLIST[lang] || []), ...names]);
+}
 
 // Classifies an unresolved member-call (kind === 'member') into the closed
 // reason enum: a framework-allowlist hit is `external-package`, everything
@@ -2602,6 +2606,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--refresh') out.refresh = true;
     else if (a === '--allow-dirty') out.allowDirty = true;
+    else if (a === '--quiet') continue;
     else if (a === '--repo') out.repos = (argv[++i] || '').split(',').map(x => x.trim()).filter(Boolean);
     else throw new Error(`Unknown argument: ${a}`);
   }
@@ -2627,6 +2632,7 @@ function main() {
   console.log(`  Started: ${new Date().toISOString()}`);
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
+  require('./lib/structure-warning').print();
   const args = parseArgs(process.argv.slice(2));
   const hash = engineHash();
   const known = new Set(REPOS.map(r => r.name));

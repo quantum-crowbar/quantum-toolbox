@@ -62,6 +62,10 @@ A consuming metarepo keeps only:
 | `repos` | Source of repo list. Default: the metarepo registry (`specs/repos.json`). Each repo supplies `name`, `localPath`, optional `tags[]`. |
 | `exclude` | Directory and glob excludes added to the engine defaults. |
 | `languages` | Optional allow-list. Default: all supported. |
+| `frameworkAllowlist` | `{ "<lang>": ["name"] }` extra framework/SDK call names classified `external-package`, appended to the engine defaults. |
+| `entryDecorators` | `["Name"]` extra TypeScript decorators that mark an entry point. |
+| `packageScopeMap` | `{ "@scope/name": "repo" }` explicit package-to-repo links for the import correlation. |
+| `localPasses` | `[{ name, command, args, reason }]` declared project-specific tools run by `cg-refresh` after the cross-repo pass (no shell). Listed as declared exceptions in the structure notice. |
 | `routeFrameworks` | Route and entry-point detectors to enable per language (for example Express-style typed routers, Spring, Rails). |
 | `httpBaseUrls` | Map of client base-URL pattern to target repo, for HTTP correlation. |
 | `frameworkAllowlist` | Extra framework calls that are not unresolved (appended to engine defaults). |
@@ -69,7 +73,7 @@ A consuming metarepo keeps only:
 | `ignoreLanguages` / `languageGapThreshold` | Languages left out of the language-coverage gaps; minimum file count (default 25) for a language to count as present. |
 | `coverage` | `{ "mode": "ask" }` (ask at run time), `"off"`, or `"on"`. |
 
-The config file is the only place consumer-specific knowledge may live. The engine must not contain organisation-specific names, URLs or hosts.
+The config file is the only place consumer-specific knowledge may live, and it is validated against `engine/schema/code-graph.config.schema.json`. The engine prints an advisory **structure notice** (never blocking) when it finds a local `scripts/cg-*.js` fork, no config, an invalid config, or a legacy database layout; the notice states the preferred structure and why: shared structure keeps knowledge reusable across metarepos. Silence it with `--quiet` or `CG_QUIET=1`. The engine must not contain organisation-specific names, URLs or hosts.
 
 ---
 

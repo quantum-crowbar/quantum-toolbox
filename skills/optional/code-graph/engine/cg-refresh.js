@@ -19,11 +19,11 @@ const SCHEMA_VERSION = '1';
 const argv = process.argv.slice(2);
 const flag = name => argv.includes(name);
 for (const a of argv) {
-  if (!['--dry-run', '--allow-dirty', '--reports', '--full'].includes(a)) throw new Error(`Unknown argument: ${a}`);
+  if (!['--dry-run', '--allow-dirty', '--reports', '--full', '--quiet'].includes(a)) throw new Error(`Unknown argument: ${a}`);
 }
 
 function run(script, extra = []) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, script), ...extra], { stdio: 'inherit' });
+  const r = spawnSync(process.execPath, [path.join(__dirname, script), ...extra], { stdio: 'inherit', env: { ...process.env, CG_QUIET: '1' } });
   if (r.status !== 0) {
     console.error(`${script} failed (exit ${r.status})`);
     process.exit(r.status || 1);
@@ -56,6 +56,7 @@ function plan() {
   }
 }
 
+require('./lib/structure-warning').print();
 const p = plan();
 if (p.full) {
   console.log(`Full extraction (${p.why})`);
@@ -71,4 +72,13 @@ if (p.full) {
   run('cg-extract.js', ['--refresh', '--repo', p.stale.join(','), ...(flag('--allow-dirty') ? ['--allow-dirty'] : [])]);
 }
 run('cg-cross-repo.js');
+// Declared project-specific tools; no shell, so a config value cannot inject a command line.
+for (const pass of cgConfig.config.localPasses || []) {
+  console.log(`Local pass: ${pass.name}`);
+  const r = spawnSync(pass.command, pass.args || [], { stdio: 'inherit', cwd: cgConfig.root, env: process.env });
+  if (r.status !== 0) {
+    console.error(`local pass "${pass.name}" failed (exit ${r.status})`);
+    process.exit(r.status || 1);
+  }
+}
 if (flag('--reports')) run('cg-reports.js');

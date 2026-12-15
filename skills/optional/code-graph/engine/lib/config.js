@@ -23,6 +23,8 @@ const docsDir = path.resolve(process.env.CG_DOCS_DIR || path.join(root, 'docs', 
 
 module.exports = {
   config,
+  userConfig: user,
+  configExists: fs.existsSync(configPath),
   root,
   codeDir,
   graphDir,

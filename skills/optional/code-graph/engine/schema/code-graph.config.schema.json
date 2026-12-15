@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code-graph.config.json",
+  "description": "The only place for project-specific code-graph knowledge. Knowledge recorded here is reusable by every metarepo that runs the shared engine; knowledge left in a local script is not.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "_comment": { "type": "string" },
+    "exclude": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Directory names skipped during extraction, added to the engine defaults."
+    },
+    "extraLanguages": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "enum": ["ts", "java", "kotlin", "swift", "go", "ruby", "objc"] }
+      },
+      "description": "Languages extracted in addition to a repo's primary language, keyed by repo name."
+    },
+    "ignoreLanguages": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Languages left out of the language-coverage gaps."
+    },
+    "languageGapThreshold": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Minimum file count for a language to count as present (default 25)."
+    },
+    "frameworkAllowlist": {
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } },
+      "description": "Extra framework or SDK call names per language (ts, java, kotlin, swift) that are classified external-package instead of type-alias."
+    },
+    "entryDecorators": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Extra TypeScript decorator names that mark a method as an entry point (for example WebSocketGateway)."
+    },
+    "packageScopeMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Explicit package-to-repo mapping, keyed by package root (@scope/name), for packages whose package.json name does not identify the owning repo."
+    },
+    "localPasses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "command"],
+        "properties": {
+          "name": { "type": "string" },
+          "command": { "type": "string" },
+          "args": { "type": "array", "items": { "type": "string" } },
+          "reason": { "type": "string" }
+        }
+      },
+      "description": "Declared project-specific tools run by cg-refresh after the cross-repo pass (no shell). Each one is a declared exception to the shared structure and is listed in the structure warning."
+    },
+    "knownGaps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repos": { "type": "array", "items": { "type": "string" } },
+        "languages": { "type": "array", "items": { "type": "string" } },
+        "mechanisms": { "type": "array", "items": { "type": "string" } }
+      },
+      "description": "Gap notes the engine cannot detect itself, written into the coverage scorecard."
+    },
+    "reports": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exampleRepo": { "type": ["string", "null"] },
+        "sreCrossReference": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "heading": { "type": "string" },
+            "intro": { "type": "string" },
+            "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } },
+            "sql": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      },
+      "description": "Report prose that depends on the project."
+    }
+  }
+}

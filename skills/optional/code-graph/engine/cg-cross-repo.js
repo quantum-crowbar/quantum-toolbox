@@ -356,6 +356,7 @@ function runImportCorrelation(db) {
 
   console.log(`\n  Pass 2 — import/package-dependency correlation`);
   const pkgToRepo = buildPackageNameToRepoMap();
+  for (const [pkg, repo] of Object.entries(cgConfig.config.packageScopeMap || {})) pkgToRepo.set(pkg, repo);
   console.log(`  package.json files indexed (ground truth): ${pkgToRepo.size}`);
 
   const repoDirs = fs.readdirSync(CODE_DIR, { withFileTypes: true })
