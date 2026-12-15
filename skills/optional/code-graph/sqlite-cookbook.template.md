@@ -530,7 +530,7 @@ ORDER BY uc.call_site;
 
 ```bash
 # Full re-extraction
-node scripts/cg-extract.js && node scripts/cg-reports.js
+npm run cg:full
 
 # Incremental update (after a git pull)
 # Tell the agent: "update code graph"

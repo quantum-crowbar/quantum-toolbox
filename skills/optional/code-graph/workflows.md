@@ -724,6 +724,8 @@ For each node:
 
 ## Phase 2.5: Incremental Update
 
+> **Engine:** `engine/cg-refresh.js` implements this at repo granularity: it stores each repo's `HEAD` and the engine hash, re-extracts only repos that changed (scoped delete and insert), then reruns the global passes. The file-level procedure below is for projects that do not use the engine.
+
 **Goal**: Refresh only the changed portions of an existing SQLite graph. Skip full re-extraction. Triggered by `/update` when code graph is stale, or by a direct user request ("update code graph").
 
 > **Precondition**: SQLite file exists (`code_graph.sqlite`) from a previous Phase 4B run.
@@ -1358,10 +1360,10 @@ Write or overwrite `artifacts.code-graph` with:
 ```json
 {
   "generatedDate": "<ISO date — today>",
-  "method": "ts-morph vX static AST extraction + node:sqlite",
-  "regenerate": "node scripts/cg-extract.js && node scripts/cg-reports.js",
+  "method": "tree-sitter (<grammars used>) + node:sqlite",
+  "regenerate": "npm run cg:refresh",
   "sourceRepos": ["<repos confirmed in Phase 0.0.4>"],
-  "files": ["libs.sqlite", "consumers.sqlite"],
+  "files": ["code_graph.sqlite"],
   "reports": [
     "docs/architecture-docs/analysis/09-code-graph.md",
     "docs/architecture-docs/reports/entry-point-map.md",
