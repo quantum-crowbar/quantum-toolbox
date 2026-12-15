@@ -21,6 +21,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skills/manifest.yaml` `version` still read `3.3.0` at the `v3.3.1` tag, so the
   `toolboxVersion` check reported a stale toolkit for projects that were on 3.3.1. Bumped to `3.3.1`.
 
+## [3.4.1] - 2026-12-15
+
+Fixes found by the first full `/metarepo-upgrade` run on a real metarepo (the lowerfunnel pilot of 3.4.0).
+
+### Fixed
+
+- **Manifest schema: doc-level access gaps.** `lastAnalysis.docs[*]` gains optional `status` (`fetched` | `access-gap`) and `gapRecordedDate`. The upgrade workflow already told runs to record access gaps there, but the schema (`additionalProperties: false`) rejected the fields. A gap entry needs only `lastFetchedDate`; a fetched entry still needs `version` and `lastFetchedDate`. Metarepos pick the change up through the Phase 2 schema re-copy.
+- **Precision sample: Ruby and Objective-C.** `cg-precision-sample.js` labelled `.rb`, `.rake`, `.m` and `.mm` edges `other`; they are now `ruby` and `objc`, so the per-language precision figures cover them.
+- **Engine writes the versions into the manifest.** `cg-cross-repo.js` now sets `artifacts.code-graph.generatedWithSkillVersion` (the code-graph skill version from `skills/manifest.yaml`) and `toolboxVersion` (the toolkit version); both were left at whatever an earlier run wrote.
+- **Stale regenerate commands.** `analysis-tracking/workflows.md` and the code-graph workflow's "Re-extract changed files only" step pointed at the retired `node scripts/cg-extract.js`; they now show `npm run cg:refresh -- --reports` and the engine's `--refresh --repo`.
+
+### Changed
+
+- `lib/validate-config.js` understands `const` and `if` / `then` / `else`, so the manifest schema can be checked in tests.
+- 70 engine tests (12 new for the schema fields, the version reader, the manifest versions and Ruby precision labelling).
+
 ## [3.4.0] - 2026-12-14
 
 ### `code-graph` — shared runnable engine

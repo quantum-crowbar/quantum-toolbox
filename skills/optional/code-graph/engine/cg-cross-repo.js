@@ -863,6 +863,9 @@ function main() {
         else delete cgArtifact.additionalStats.edgePrecisionSample;
         cgArtifact.generatedDate = today;
         cgArtifact.lastAnalyzedDate = today;
+        const versions = require('./lib/toolkit-version');
+        if (versions.skillVersion) cgArtifact.generatedWithSkillVersion = versions.skillVersion;
+        if (versions.toolkitVersion) cgArtifact.toolboxVersion = versions.toolkitVersion;
       }
       fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 4) + '\n');
       console.log(`  ✓ Merged coverage scorecard into ${path.relative(ROOT, MANIFEST_PATH)}`);

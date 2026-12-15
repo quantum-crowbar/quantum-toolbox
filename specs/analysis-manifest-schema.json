@@ -55,8 +55,10 @@
           "description": "Map of documentation source URL (e.g. a Confluence page) → last-fetched state. Enables /update to diff by source version and re-fetch only changed pages instead of re-crawling everything.",
           "additionalProperties": {
             "type": "object",
-            "required": ["version", "lastFetchedDate"],
             "additionalProperties": false,
+            "if": { "properties": { "status": { "const": "access-gap" } }, "required": ["status"] },
+            "then": { "required": ["lastFetchedDate"] },
+            "else": { "required": ["version", "lastFetchedDate"] },
             "properties": {
               "version": {
                 "type": ["integer", "string"],
@@ -78,6 +80,16 @@
               },
               "title": {
                 "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["fetched", "access-gap"],
+                "description": "fetched (default) = mirrored at the recorded version; access-gap = the last fetch failed on access (auth wall, 401/403, or 404 to this token). Retried on every run until resolved. A gap entry needs only lastFetchedDate (the last successful mirror, or the gap date when the page was never fetched)."
+              },
+              "gapRecordedDate": {
+                "type": "string",
+                "format": "date",
+                "description": "Date the access gap was first recorded (status access-gap); keeps the age of the gap visible across runs."
               }
             }
           }

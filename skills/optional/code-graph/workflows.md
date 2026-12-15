@@ -765,10 +765,10 @@ DELETE FROM nodes WHERE location LIKE '{changed_file}%';
 
 ### 2.5.3 Re-extract changed files only
 
-Run the static analysis tool scoped to the changed files only:
+Run the extractor scoped to what changed. The shared engine works at repo granularity: it re-extracts only the repos whose `HEAD` or engine files changed.
 ```bash
-# TypeScript example (ts-morph scoped to changed files)
-node scripts/cg-extract.js --files {changed_file_list}
+npm run cg:refresh            # all stale repos, then the cross-repo pass
+node .quantum-toolbox/skills/optional/code-graph/engine/cg-extract.js --refresh --repo {repo}   # one repo in place
 ```
 
 Insert the new nodes and edges for these files using the same Phase 1 + 2 logic.

@@ -16,6 +16,8 @@ test('precision sample: draw is seeded and reproducible, score writes per-tier p
     const first = JSON.parse(fs.readFileSync(samplePath, 'utf8'));
     assert.ok(first.items.length > 0);
     assert.ok(first.items.every(i => i.verdict === null));
+    assert.ok(first.items.every(i => i.language !== 'other'), 'every sampled edge has a known language');
+    assert.ok(first.items.some(i => i.language === 'ruby'), 'ruby edges are sampled as ruby');
 
     run(m.root, 'cg-precision-sample.js', ['draw', '--per-stratum', '3', '--seed', '7']);
     const second = JSON.parse(fs.readFileSync(samplePath, 'utf8'));
