@@ -77,6 +77,7 @@ nav:
       - Fitness Functions: skills/optional/fitness-functions/README.md
     - Architecture (TOGAF):
       - Overview: skills/optional/togaf/_index.md
+      - Workflows: skills/optional/togaf/workflows.md
       - Preliminary: skills/optional/togaf/preliminary/README.md
       - "Phase A: Vision": skills/optional/togaf/vision/README.md
       - "Phase B: Business": skills/optional/togaf/business-architecture/README.md
@@ -92,6 +93,7 @@ nav:
       - Todo Workflow: skills/optional/todo-workflow/README.md
     - Output Adapters:
       - Overview: skills/optional/analysis-outputs/_index.md
+      - Workflows: skills/optional/analysis-outputs/workflows.md
       - Architecture Docs: skills/optional/analysis-outputs/architecture-docs/README.md
       - Core Architecture: skills/optional/analysis-outputs/core-architecture/README.md
       - Coding Context: skills/optional/analysis-outputs/coding-context/README.md
