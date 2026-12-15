@@ -2652,7 +2652,8 @@ function main() {
   if (args.refresh) {
     if (!fs.existsSync(DB_PATH)) throw new Error('No existing graph to refresh; run a full extraction first (without --refresh).');
     db = new DatabaseSync(DB_PATH);
-    const row = db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get();
+    const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
+    const row = hasMeta ? db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get() : null;
     if (!row || row.v !== SCHEMA_VERSION) {
       throw new Error(`Graph schema ${row ? row.v : 'unknown'} != engine schema ${SCHEMA_VERSION}; run a full extraction.`);
     }

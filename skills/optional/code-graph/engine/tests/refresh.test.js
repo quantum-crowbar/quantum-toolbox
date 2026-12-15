@@ -126,3 +126,21 @@ test('git helper sees the same HEAD the graph stored', () => {
     } finally { db.close(); }
   } finally { m.cleanup(); }
 });
+
+test('a legacy-schema database plans a full extraction instead of crashing', () => {
+  const m = makeMetarepo(fixtures);
+  try {
+    fs.mkdirSync(path.join(m.root, 'code_graph'), { recursive: true });
+    const legacy = new DatabaseSync(path.join(m.root, 'code_graph', 'code_graph.sqlite'));
+    legacy.exec('CREATE TABLE nodes (id TEXT PRIMARY KEY); CREATE TABLE edges (id INTEGER PRIMARY KEY)');
+    legacy.close();
+
+    const plan = run(m.root, 'cg-refresh.js', ['--dry-run']);
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.match(plan.stdout, /Full extraction \(schema unknown/);
+
+    const scoped = run(m.root, 'cg-extract.js', ['--refresh', '--repo', 'goTool']);
+    assert.notEqual(scoped.status, 0);
+    assert.match(scoped.stderr, /run a full extraction/);
+  } finally { m.cleanup(); }
+});

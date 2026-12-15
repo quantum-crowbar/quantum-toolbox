@@ -34,7 +34,8 @@ function plan() {
   if (flag('--full') || !fs.existsSync(cgConfig.dbPath)) return { full: true, why: flag('--full') ? '--full' : 'no existing graph' };
   const db = new DatabaseSync(cgConfig.dbPath, { readOnly: true });
   try {
-    const meta = db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get();
+    const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get();
+    const meta = hasMeta ? db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get() : null;
     if (!meta || meta.v !== SCHEMA_VERSION) return { full: true, why: `schema ${meta ? meta.v : 'unknown'} != ${SCHEMA_VERSION}` };
 
     const hash = engineHash();
