@@ -35,6 +35,7 @@ Fixes found by the first full `/metarepo-upgrade` run on a real metarepo (the lo
 ### Changed
 
 - **Spec and docs match the engine.** `specs/code-graph-engine-spec.md` no longer lists `cg-mechanisms.js` or the config slots the engine does not implement (`languages`, `routeFrameworks`, `httpBaseUrls`, `coverage`); they are named as not implemented. The bootstrap `/update` procedure now says how a doc access failure is recorded (`status: access-gap`, `gapRecordedDate`) and not to repoint a tracked page on a guess.
+- **One extractor, stated everywhere.** The code-graph README and workflow still ranked type-aware tools (`ts-morph`, `pyan3`, `jdtls`, Spoon, IndexStoreDB) first, which contradicted the tree-sitter-only decision and could send an agent to install them for a project that cannot use the engine. Tooling resolution is now tree-sitter, then AI-only; type-aware tools are named as out of scope in a decision box at the top of the workflow and in the README; prompts, examples, the manifest schema examples and the analysis model no longer name them as choices; the older skill spec carries a superseded note.
 - Removed two unused helpers (`findEnclosingCallable`, `git.repoDir`).
 - `lib/validate-config.js` understands `const` and `if` / `then` / `else`, so the manifest schema can be checked in tests.
 - 70 engine tests (4 new for the schema fields, the version reader, the manifest versions and Ruby precision labelling).

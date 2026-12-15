@@ -127,31 +127,26 @@ See [workflows.md](workflows.md) for the full pre-flight check procedure.
 
 The engine extracts with tree-sitter only (no type-aware backends), for uniform coverage across languages; resolution quality comes from receiver typing and per-edge confidence labels. The table below governs languages the engine does not cover and projects that opt out of it.
 
-| Language | 1st choice (type-aware) | 2nd choice (tree-sitter) | Last resort |
-|----------|--------------------------|---------------------------|-------------|
-| TypeScript / JS | `ts-morph`, TypeScript compiler API | `tree-sitter-typescript` | AI-driven AST reading |
-| Python | `pyan3`, `pyright` | `tree-sitter-python` | AI-driven extraction |
-| Java | `jdtls`/Spoon AST only if the project builds cleanly | `tree-sitter-java` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Kotlin | `jdtls` only if the project builds cleanly | `tree-sitter-kotlin` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Swift | — | `tree-sitter-swift` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Objective-C | — | `tree-sitter-objc` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Go | `go/callgraph` (pointer analysis) | `tree-sitter-go` | AI-driven extraction |
-| C# | Roslyn API | `tree-sitter-c-sharp` | AI-driven extraction |
-| Ruby | `ruby-parser` + custom walker | `tree-sitter-ruby` | AI-driven extraction |
-| Any other language with a maintained grammar | — | `tree-sitter-<lang>` | AI-only extraction |
+| Language | Extractor | Fallback |
+|----------|-----------|----------|
+| TypeScript / JS | `tree-sitter-typescript` | AI-driven AST reading |
+| Python | `tree-sitter-python` | AI-driven extraction |
+| Java | `tree-sitter-java` (npm, syntax-only, no build needed) | AI-driven extraction |
+| Kotlin | `tree-sitter-kotlin` (npm, syntax-only, no build needed) | AI-driven extraction |
+| Swift | `tree-sitter-swift` (npm, syntax-only, no build needed) | AI-driven extraction |
+| Objective-C | `tree-sitter-objc` (npm, syntax-only, no build needed) | AI-driven extraction |
+| Go | `tree-sitter-go` | AI-driven extraction |
+| C# | `tree-sitter-c-sharp` | AI-driven extraction |
+| Ruby | `tree-sitter-ruby` | AI-driven extraction |
+| Any other language with a maintained grammar | `tree-sitter-<lang>` | AI-only extraction |
 
-**Selection order**: try the 1st-choice type-aware tool → if unavailable, try the matching
-tree-sitter grammar (install it if missing rather than skipping straight to AI) → only fall back to
-AI-driven extraction if no grammar exists or extraction fails at both prior steps. Tree-sitter has no
-type resolution (no generics/dynamic-dispatch resolution) but is still real syntax-aware parsing, not
-inference — always preferred over AI-only.
+**Selection order**: the matching tree-sitter grammar (install it if missing rather than skipping straight to
+AI) → AI-driven extraction only if no grammar exists or extraction fails. **Type-aware tools are out of scope by
+decision** (`ts-morph`, the TypeScript compiler API, `pyan3`, `pyright`, `jdtls`, Spoon, IndexStoreDB,
+`go/callgraph`, Roslyn): they need a clean project build, differ per language and break uniform coverage, so an
+agent must not install, suggest or run them. Tree-sitter has no type resolution, but it is real syntax-aware
+parsing, not inference; resolution quality comes from receiver typing and per-edge confidence labels.
 
-**Why type-aware stays 1st, not tree-sitter**: type-aware tools do *semantic* resolution (which
-overload/interface implementation a call actually targets, generics, cross-package type-checked
-references) that tree-sitter's syntax-only parsing can't provide. Promoting tree-sitter to a
-mandatory 2nd choice doesn't override a working type-aware tool — it just closes the gap where a
-language previously had no type-aware tool configured and extraction would otherwise skip straight
-to AI.
 
 **AI-driven fallback (last resort)**: Produces nodes and edges from source reading. Cannot resolve
 dynamic dispatch, generics, or cross-package overloads. All nodes marked `extraction_method: ai` for
@@ -184,7 +179,7 @@ Each mechanism that is *present in the codebase* (detected via config files, man
 mechanism is detected but can't yet be resolved into edges, it's recorded as a gap — never silently
 omitted. This is what `crossRepoMechanismCoverage` in the coverage scorecard tracks.
 
-**Java/Kotlin/Swift/Objective-C via tree-sitter**: all four are syntax-only, npm-installable, no-build-required parsers — the recommended default over `jdtls`/Spoon/IndexStoreDB, which all require a successful full project build (Gradle or Xcode.app) and, for Spoon specifically, only auto-configure classpaths for Maven projects (no equivalent for Gradle). See `specs/code-graph-skill-spec.md` Phase 1 for full grammar-facts notes and per-language gotchas (incompatible `tree-sitter` core version ranges between the Swift/Objective-C pair (`^0.22.x`) and the Java/Kotlin pair (`^0.21.x`); Objective-C's message-passing selector resolution needs its own routine, distinct from the receiver-plus-name pattern shared by Java/Kotlin/Swift).
+**Java/Kotlin/Swift/Objective-C via tree-sitter**: all four are syntax-only, npm-installable, no-build-required parsers — no project build is needed (type-aware backends such as `jdtls`, Spoon and IndexStoreDB are out of scope: they need a successful full build). See `specs/code-graph-skill-spec.md` Phase 1 for full grammar-facts notes and per-language gotchas (incompatible `tree-sitter` core version ranges between the Swift/Objective-C pair (`^0.22.x`) and the Java/Kotlin pair (`^0.21.x`); Objective-C's message-passing selector resolution needs its own routine, distinct from the receiver-plus-name pattern shared by Java/Kotlin/Swift).
 
 ---
 
@@ -223,14 +218,14 @@ Every extraction run computes and surfaces four coverage metrics in View 09 (als
 | Metric | Meaning |
 |--------|---------|
 | `repoCoverage` | Repos actually analyzed / repos tracked in `specs/repos.json` |
-| `languageCoverage` | Languages extracted with a real type-aware tool or tree-sitter grammar / languages present across cloned repos |
+| `languageCoverage` | Languages extracted with a tree-sitter grammar / languages present across cloned repos |
 | `crossRepoMechanismCoverage` | Cross-repo correlation mechanisms actually resolved into edges / mechanisms detected as present in the codebase |
 | `edgeResolutionCoverage` | Call-site edges resolved to a known node / (resolved + `unresolved_calls`) — **must** be reported blended AND per-language (see 2.1.1) |
 
 Any metric below 100% must come with a named reason (missing grammar, unresolvable mechanism,
 inaccessible repo, dominant `type-alias` bucket after applying the 2.1.1 heuristics) in `stats.gaps`
 and in View 09 — never a silent gap. A single blended `edgeResolutionCoverage` number is explicitly
-not sufficient on its own: mixing a type-aware language with tree-sitter-only languages can drag a
+not sufficient on its own: mixing languages with different resolution ceilings can drag a
 blended figure down for entirely expected reasons (heuristic-only Kotlin/Swift/Java resolution, or a
 large volume of legitimately-external framework calls) that look identical to a real regression
 unless broken out per language. See workflow [3.6 Coverage Scorecard](workflows.md).

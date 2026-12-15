@@ -54,6 +54,10 @@ A project that cannot use the engine (unsupported language, no Node) follows Pha
 
 ---
 
+> **Tooling decision — applies to every phase below.** Extraction uses **tree-sitter only**. Type-aware tools (`ts-morph`, the TypeScript compiler API, `pyan3`, `pyright`, `jdtls`, Spoon, IndexStoreDB, `go/callgraph`, Roslyn) are out of scope by decision: do not install, suggest or run them, even when a project would build cleanly. A language without a tree-sitter grammar falls back to AI-only extraction and is named as a gap. Tool names in the examples below show the *format* of a record or a prompt, not a choice. Resolution quality comes from receiver typing and per-edge confidence labels, not from a compiler.
+
+---
+
 ## Phase 0: Setup
 
 **Goal**: Establish extraction scope and user intent, detect available tooling, run pre-flight size estimate, confirm backend with user.
@@ -148,29 +152,24 @@ Do not collapse or abbreviate them.
   ┌────────────────────────────────┬──────────────┬────────────────────┐
   │ Category (TypeScript)          │ Est. .ts     │ Tool               │
   ├────────────────────────────────┼──────────────┼────────────────────┤
-  │ Backend services (~10–20 repos)│ ~3,500 files │ ts-morph           │
-  │ Frontend apps                  │ ~4,000 files │ ts-morph           │
-  │ Shared libs (@org/*)           │ ~2,000 files │ ts-morph           │
+  │ Backend services (~10–20 repos)│ ~3,500 files │ tree-sitter-ts     │
+  │ Frontend apps                  │ ~4,000 files │ tree-sitter-ts     │
+  │ Shared libs (@org/*)           │ ~2,000 files │ tree-sitter-ts     │
   ├────────────────────────────────┼──────────────┼────────────────────┤
   │ iOS (Swift)                    │ ~2,000 .swift│ tree-sitter-swift  │
   │ iOS (Objective-C, legacy)      │  ~200 .m/.mm │ tree-sitter-objc   │
   │ Android (Kotlin)               │ ~1,500 .kt   │ tree-sitter-kotlin │
   │ Android (Java, legacy)         │  ~500 .java  │ tree-sitter-java   │
-  │ Scripts (Python)               │    ~50 .py   │ pyan3*             │
+  │ Scripts (Python)               │    ~50 .py   │ tree-sitter-py*    │
   └────────────────────────────────┴──────────────┴────────────────────┘
-  * ts-morph does not cover Swift, Objective-C, Kotlin, Java, or
-    Python — these require a separate pass and produce a separate
-    graph file (cannot be merged into the TypeScript graph, though
-    they can share the same SQLite database file with a `language`
-    column). All four mobile languages default to their tree-sitter
-    grammar (`tree-sitter-swift`/`tree-sitter-objc`/`tree-sitter-kotlin`/
-    `tree-sitter-java` — npm, syntax-only, no Xcode/Gradle build
-    required — validated at ~7.5ms/file). Give each language its own
-    isolated npm install: Swift and Objective-C need `tree-sitter@^0.22.x`,
-    Kotlin and Java need `tree-sitter@^0.21.x` — the two pairs cannot
-    share one `node_modules`. Objective-C's message-passing selector
-    resolution also needs its own routine, distinct from the
-    receiver-plus-name call pattern shared by Java/Kotlin/Swift.
+  * Every language goes through the same tree-sitter pass into one
+    database (a `language` column on the repos table). The grammars
+    install together from one `package.json`; the engine pins the
+    tree-sitter core and an npm `overrides` entry so the Swift and
+    Objective-C grammars (newer core peer) share one install with
+    Kotlin and Java. Objective-C's message-passing selector
+    resolution is its own routine, distinct from the receiver-plus-name
+    call pattern shared by Java/Kotlin/Swift.
 
   Estimated TypeScript graph: 15,000–40,000 nodes
   → Backend: SQLite REQUIRED at this scale
@@ -244,10 +243,11 @@ Do not collapse or abbreviate them.
   ─────────────────────────────────────────────────────────
   DOWNSIDES AND RISKS
 
-  ✖  ts-morph requires all repos present locally AND
-     tsconfig.json path aliases (@org/*, @shared/*) must
-     be manually resolved — mismatched paths cause silent
-     edge gaps
+  ✖  Extraction needs all repos present locally, and
+     tree-sitter does no type resolution: tsconfig path
+     aliases (@org/*, @shared/*) are not followed, so
+     calls through aliased imports fall back to name
+     heuristics or the type-alias unresolved bucket
 
   ✖  Compiled package boundaries: if @org/core is
      only present as a compiled npm package (not source),
@@ -270,8 +270,8 @@ Do not collapse or abbreviate them.
 
   Do you want to proceed with full TypeScript scan?
 
-    1  Yes — TypeScript only (ts-morph + SQLite)
-    2  Yes — TypeScript + Python scripts (ts-morph + pyan3)
+    1  Yes — TypeScript only (tree-sitter + SQLite)
+    2  Yes — TypeScript + Python scripts (tree-sitter + SQLite)
     3  No  — go back and choose Targeted (A) instead
 ─────────────────────────────────────────────────────────────
 ```
@@ -424,7 +424,7 @@ before touching any files or running any tooling:
   Code Graph Analysis — extraction plan
 
   Repos:      {list confirmed repos}
-  Tool:       ts-morph (TypeScript static analysis)
+  Tool:       tree-sitter (shared engine, schema v1)
   Backend:    {YAML | SQLite}
   Structure:  {Unified | Per-repo | Library+consumer}
   Outputs:    {list selected outputs}
@@ -451,56 +451,33 @@ Only after **Y** → continue to Phase 0.1 (detect tooling),
 > language that ends up AI-only counts against `languageCoverage` in the coverage scorecard (3.6)
 > and must be named as a gap in View 09, never silently accepted.
 
-For each language detected in scope, resolve tooling in this order:
+For each language detected in scope, resolve the extractor in this order:
 
 ```
-1. Type-aware tool (best fidelity — resolves generics, dynamic dispatch, overloads)
-     TypeScript/JS → npx ts-morph --version | tsc --version
-     Python        → pyan3 --version | pyright --version
-     Java          → jdtls or build system tooling, only if the project builds cleanly
-                     (jdtls needs a working Gradle build; Spoon's `MavenLauncher`
-                     auto-configuration only covers Maven, not Gradle)
-     Kotlin        → jdtls or build system tooling, only if the project builds cleanly
-                     (same Gradle-build caveat as Java)
-     Swift         → IndexStoreDB/SourceKit-LSP, only if a full Xcode.app build is
-                     available (not just Command Line Tools) — often unavailable in
-                     CI/sandboxed environments. Do not recommend Periphery — it went
-                     commercial and archived its OSS repo read-only on 2026-08-12
-     Objective-C   → no comparable semantic indexer exists for this extraction use
-                     case; there is no type-aware 1st choice for this language
-     Go            → go version (go/callgraph is stdlib)
-     C#            → .NET SDK for Roslyn availability
-     Ruby          → ruby-parser + custom walker
-
-2. Tree-sitter grammar (real syntax-aware AST — no type resolution, but NOT inference)
+1. Tree-sitter grammar (real syntax-aware AST — no type resolution, but NOT inference)
      → Check for a tree-sitter-<lang> grammar, installed or installable
      → If missing but installable, install it now rather than skipping to AI-only
-     → Covers any language above when its type-aware tool is unavailable, plus any
-       other language present in the repo set that has a maintained grammar
-     → Java/Kotlin/Swift/Objective-C default here: `tree-sitter-java`,
-       `tree-sitter-kotlin`, `tree-sitter-swift`, `tree-sitter-objc` (npm,
-       syntax-only, no build required). Objective-C's call node
-       (`message_expression`) resolves via multi-part selector reconstruction,
-       not receiver-plus-name — do not reuse the Java/Kotlin/Swift
+     → Covers every language present in the repo set that has a maintained grammar:
+       TypeScript/JS, Java, Kotlin, Swift, Objective-C, Go, Ruby and Python among others
+     → Objective-C's call node (`message_expression`) resolves via multi-part selector
+       reconstruction, not receiver-plus-name — do not reuse the Java/Kotlin/Swift
        callee-resolution logic as-is
 
-3. AI-only extraction (last resort)
-     → Only when neither (1) nor (2) is available, or both fail
+2. AI-only extraction (last resort)
+     → Only when no grammar exists or installing it fails
      → Flag extraction_method: ai and record the language as a gap
 ```
 
-Tier 1 stays first because type-aware tools do *semantic* resolution (generics, dynamic dispatch,
-overload/interface resolution) that tier 2 cannot — tree-sitter is a syntax parser with no type
-system. Promoting tree-sitter to a mandatory tier 2 does not override a working tier-1 tool; it
-only replaces what would otherwise be a jump straight to tier 3 (AI-only) when no type-aware tool
-is configured for a language.
+Type-aware tools are not a tier: see the tooling decision at the top of this document. Tree-sitter is a
+syntax parser with no type system, so generics, dynamic dispatch and overload resolution stay with the
+receiver-typing heuristics (2.1.1) and show up in the `type-alias` bucket of `unresolved_calls`.
 
 Capture, per language:
 ```yaml
 meta.code_graph_tooling:
   - language: string
-    tool: string          # e.g. "ts-morph", "tree-sitter-python", "ai-only"
-    tier: 1 | 2 | 3        # 1 = type-aware, 2 = tree-sitter, 3 = AI-only
+    tool: string          # e.g. "tree-sitter-typescript", "tree-sitter-python", "ai-only"
+    tier: 1 | 2            # 1 = tree-sitter, 2 = AI-only
     fallback: boolean      # true if tier > 1
 ```
 
@@ -513,7 +490,7 @@ installed in this environment (e.g. `npm install tree-sitter-<lang>`, or the lan
 package manager equivalent). If installable:
 
 ```
-  ⚠ No type-aware tool found for <language>, but tree-sitter-<language> is available.
+  ⚠ <language> has no extractor yet, but tree-sitter-<language> is available.
 
     install   Install the grammar now and extract with tree-sitter (recommended)
     ai-only   Skip straight to AI-driven extraction for this language
@@ -536,13 +513,7 @@ Before full extraction, estimate graph size from the codebase:
 3. Estimate edges: `node_estimate × avg_fan_out`
    - avg_fan_out ≈ 4–6 for typical application code
 
-If static tool is available, run in count-only mode (faster than full extraction):
-```bash
-# Example for pyan3
-pyan3 src/**/*.py --no-defines --dot 2>/dev/null | grep -c "\->"
-
-# Example for ts-morph (count functions via script)
-# Run lightweight AST walk counting FunctionDeclarations + MethodDeclarations
+The file count is enough for the threshold check; do not install a tool for a more precise estimate.
 ```
 
 ### 0.3 Apply Backend Thresholds
@@ -1073,7 +1044,7 @@ edgeResolutionCoverage     = edges resolved (2.1)                      / (edges 
 
 `edgeResolutionCoverage` **must** be reported both blended and per-language — a single blended
 number is not sufficient once a codebase mixes languages with different resolution ceilings (e.g. a
-type-aware TS pass alongside tree-sitter-only Kotlin/Swift/Java): the blended figure alone cannot
+TS pass with receiver typing alongside Kotlin/Swift/Java passes that resolve less): the blended figure alone cannot
 tell a genuine regression apart from an expected side-effect of adding a harder-to-resolve language.
 
 ```yaml
@@ -1092,7 +1063,7 @@ views:
     gaps:
       - "content-service, reviews-service excluded — not cloned (Phase 0.0.4)"
       - "grpc mechanism detected but not resolved into edges (Phase 2.6.3)"
-      - "kotlin/swift: no type-aware tool available (0.1); type-alias resolution limited to the
+      - "kotlin/swift: no compiler-backed types (tooling decision); type-alias resolution limited to the
          heuristics in 2.1.1, no receiver-type tracking beyond same-class this/self"
 ```
 
@@ -1123,7 +1094,7 @@ analysis_model:
       node_count: 847
       edge_count: 3241
       extraction_method: static   # static | ai | mixed
-      tool_used: "ts-morph 21.0"
+      tool_used: "tree-sitter (shared engine)"
       backend: yaml
       generated: "2026-04-17"
     nodes:
@@ -1151,7 +1122,7 @@ analysis_model:
       node_count: 847
       edge_count: 3241
       extraction_method: static
-      tool_used: "ts-morph 21.0"
+      tool_used: "tree-sitter (shared engine)"
       backend: sqlite
       generated: "2026-04-17"
       sqlite_path: "code/{repo}/code_graph.sqlite"

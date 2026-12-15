@@ -172,7 +172,7 @@
         "method": {
           "type": "string",
           "description": "Extraction tool and method string.",
-          "examples": ["ts-morph v21 static AST extraction + node:sqlite"]
+          "examples": ["tree-sitter (shared code-graph engine) + node:sqlite"]
         },
         "regenerate": {
           "type": "string",
@@ -200,7 +200,7 @@
             "deadCodeNodes": { "type": ["integer", "string"] },
             "deadCodeRate": { "type": "string", "examples": ["12%"] },
             "repoCoverage": { "type": "string", "description": "Repos analyzed / repos tracked in specs/repos.json.", "examples": ["28/32 (88%)"] },
-            "languageCoverage": { "type": "string", "description": "Languages extracted with a real type-aware tool or tree-sitter grammar / languages present across cloned repos.", "examples": ["5/5 (100%)"] },
+            "languageCoverage": { "type": "string", "description": "Languages extracted with a tree-sitter grammar / languages present across cloned repos.", "examples": ["5/5 (100%)"] },
             "crossRepoMechanismCoverage": { "type": "string", "description": "Cross-repo correlation mechanisms (imports, HTTP, gRPC, queues, GraphQL federation, shared DB, OpenAPI, config) resolved into edges / mechanisms detected as present in the codebase.", "examples": ["2/3 (67%)"] },
             "edgeResolutionCoverage": {
               "type": "object",

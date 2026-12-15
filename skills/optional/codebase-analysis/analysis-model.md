@@ -370,7 +370,7 @@ analysis_model:
       node_count: number          # Total function/method nodes extracted
       edge_count: number          # Total call edges extracted
       extraction_method: string   # static | ai | mixed
-      tool_used: string           # e.g. "ts-morph 21.0", "pyan3 0.7", "ai-only"
+      tool_used: string           # e.g. "tree-sitter (shared engine)", "ai-only"
       backend: string             # yaml | sqlite
       generated: string           # ISO date
 
