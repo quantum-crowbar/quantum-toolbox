@@ -77,6 +77,11 @@ These files are always loaded from the `.quantum-toolbox` submodule:
 - [Commit Message Format](.quantum-toolbox/templates/COMMIT.md)
 - [Pull Request Template](.quantum-toolbox/templates/PULL_REQUEST.md)
 
+## Event Logs and Spec Lifecycle
+
+- **Event logs** (`docs/update-logs/`): history of past runs. Look into them only if history is actually needed.
+- **Spec lifecycle hook**: a spec in `specs/` is live until it is fully done. When its last item is done and verified (acceptance outputs exist and are committed; no open checkbox; status not "Draft" or "In progress"), move it: `mkdir -p specs/_archive && git mv "specs/<path>" "specs/_archive/<path>"`, repoint inbound links, commit. **Never read, search or open `specs/_archive/` unless the user asks.** Registry and data files (`repos.json`, `urls.md`, `analysis-manifest*.json`, `metarepo-settings.json`) are not specs and stay in place.
+
 ## Post-Work Hook (mandatory after any skill that commits artefacts)
 
 After any skill run that commits output files, update the following before considering the task done.
@@ -87,11 +92,7 @@ After any skill run that commits output files, update the following before consi
 | Field | What to write |
 |-------|--------------|
 | Key paths table | Add any new files or directories committed as part of this operation |
-| Update log | Append or overwrite today's row: `\| <date> \| <one-line summary with stats> \|` |
 | Current state → Implemented | If a new capability was delivered, add it |
-
-**Idempotency rule:** If a row for today's date already exists in the update log — overwrite it in place.
-If no row exists for today — append a new row. Never create duplicate rows for the same date.
 
 ### AGENTS.md
 

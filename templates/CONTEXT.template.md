@@ -160,13 +160,3 @@ Current project context and state information for AI agents.
 | SQLite-first | <!-- `enabled` once code-graph skill is [x] in AGENTS.md and extraction has run; `disabled` otherwise --> |
 | Last extraction | <!-- YYYY-MM-DD, or `not run` --> |
 | Extraction scope | <!-- `all repos` / comma-separated repo list / `not run` --> |
-
----
-
-## Update Log
-
-<!-- Track major context updates -->
-
-| Date | Changes |
-|------|---------|
-| <!-- YYYY-MM-DD --> | <!-- Initial context created --> |

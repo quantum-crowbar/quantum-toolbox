@@ -55,6 +55,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workflows.md` gained an Engine Path section; `checklist.md` and `templates.md` gained the matching
   gates (parse coverage, confidence mix, precision, mechanism presence) so the three docs agree.
 
+### Context hygiene
+
+- **Event logs are write-only by default.** `/start` no longer reads `docs/update-logs/` (the "Last session"
+  line is gone), `CONTEXT.template.md` no longer has an `## Update Log` section, and the Post-Work Hook in
+  `AGENTS.template.md` no longer appends a CONTEXT.md update-log row. AGENTS.md carries one line: look into
+  the logs only if history is needed. Runs still write their entry to `docs/update-logs/`.
+- **Spec lifecycle hook** in `AGENTS.template.md`: a spec in `specs/` that is fully done and verified is moved
+  to `specs/_archive/`, which agents never read unless asked.
+
 ### Not shipped
 
 - A false-edge suppression pass. Measured precision shows suppressing the only large false-edge source

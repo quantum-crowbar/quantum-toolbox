@@ -108,16 +108,7 @@ If not found:
   - code-graph status = "not run" (or "not enabled" if code-graph skill not in 1.2 list)
 ```
 
-### 1.4 — Last session
-
-```
-Check for docs/update-logs/ directory
-If found: list files, read most recent filename (no file content needed)
-  - Extract date from filename (YYYY-MM-DD prefix)
-  - Status = "last agent session: {date}"
-If not found:
-  - Status = "no prior sessions"
-```
+> The event logs in `docs/update-logs/` are not read at session start. Open them only when history is actually needed.
 
 ---
 
@@ -134,7 +125,6 @@ Present the status block followed by the skills and commands snapshot. One scree
   Domain:        {domain name, or "not configured"}
   Analysis:      {date + "up to date" / "stale: {N} repos behind" / "not run yet"}
   Code graph:    {✓ current (date) / ⚠ stale (N repos) / "not run" / "not enabled"}
-  Last session:  {date, or "none found"}
 
   Commands
     /start    Re-orient this session
@@ -507,7 +497,6 @@ Create update log entry: docs/update-logs/YYYY-MM-DD-update.md
   (update-logs skill)
 
 Run Post-Work Hook:
-  - Update CONTEXT.md update log row (today's date + one-line summary)
   - Update AGENTS.md staleness line
   - git add CONTEXT.md AGENTS.md specs/analysis-manifest.json docs/
   - git commit -m "docs: sync KB after /update — {repo list}"
@@ -768,7 +757,6 @@ Update specs/analysis-manifest.json:
 Create update log entry: docs/update-logs/YYYY-MM-DD-upgrade.md
 
 Run Post-Work Hook:
-  - Update CONTEXT.md update log row
   - Update AGENTS.md staleness line + skills list if changed
   - git add CONTEXT.md AGENTS.md specs/analysis-manifest.json docs/
   - git commit -m "docs: sync KB after /upgrade {old} → {new}"
