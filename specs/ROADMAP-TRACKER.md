@@ -63,6 +63,7 @@ Master tracking document for all skill development roadmaps.
 | | | | |
 | **--- EXPLORATIONS ---** | | | |
 | EXPL-01: Analysis SQLite — early DB for arch findings | - | 🔬 Exploration | Medium |
+| EXPL-02: Result confidence — claim checking, provenance, trust base | - | 🔬 Exploration | High |
 | | | | |
 | **--- UPDATE-LOGS SKILL ---** | | | |
 | Skill files (README, workflows, templates, examples) | - | 🟢 Complete | High |
@@ -1471,6 +1472,39 @@ ORDER BY skill, phase;
 
 ---
 
+## EXPL-02: Result Confidence — Claim Checking, Provenance, Trust Base
+
+> **Status:** 🔬 Exploration · **Priority:** High · **Branch:** `research/result-confidence`
+> **Full audit and proposals:** [result-confidence-research.md](result-confidence-research.md)
+
+### Problem
+
+Code-graph facts (L1) carry resolution labels, confidence tiers, coverage figures, named gaps and a stratified precision sample. The AI-written claims built on top of them (L2) have none of this: architecture views, security findings, coding profiles and synthesis. Skills ask for `file:line` citations, but nothing checks that a citation exists, supports its claim, or is still current. Staleness is tracked per repo, not per claim. Each skill uses its own confidence scale, and recall is not measured anywhere.
+
+### Direction
+
+Follow Rattle's structure, not its technology: an untrusted producer (the agent), a small deterministic checker, and a published trust base. Rattle, AnTT and Lean are not dependencies; graph-level invariants are checked in SQL.
+
+### Tasks
+
+- [ ] **E1 — Experiment (do first):** break two views of a real metarepo into atomic claims, then measure the share that can be checked, the share that verifies, and the share of citations that are broken. The result decides the order of P3–P7.
+- [ ] **P1** — Unified confidence vocabulary (Verified / Evidenced / Inferred / Doc-asserted / Gap) in `core/glossary.md`, with each skill's labels mapped onto it. Only the checker may assign Verified
+- [ ] **P2** — Generated `TRUST.md` per metarepo: what is verified and by what, assumptions, known holes, precision, gaps, staleness
+- [ ] **P3** — Claim ledger: claim ID, type, evidence spans with commit and hash, producer. Overlaps with EXPL-01's analysis SQLite, so the two should be designed together
+- [ ] **P4** — `cg-verify-claims.js`: citation check (valid / moved / broken) plus re-derivation of checkable claim types (verified / contradicted / not-checkable)
+- [ ] **P5** — Claim-level staleness in `/update`: re-run only the claims whose evidence hash changed
+- [ ] **P6** — Precision sampling for L2 claims. Record the reviewer kind (human or AI) on every verdict, measure how often the AI judge agrees with humans, and set precision targets per tier. Fix the `weightedPrecision` `NaN%` case in `cg-precision-sample.js`
+- [ ] **P7** — Doc vs code reconciliation report: agree / doc-only / code-only
+- [ ] **P8** — Recall measurement: fixture ground truth, plus an offline type-aware benchmark run by maintainers only, never in the agent workflow
+- [ ] **P9** — Derived outputs (reports, roadmaps, TOGAF) state the weakest confidence class among their inputs
+- [ ] **P10** — Architecture rules as SQL checks over the graph, via `fitness-functions`
+
+### Key assumption
+
+P3 and P4 bet that much of a view's value sits in atomic, checkable claims. If E1 shows that share is low, P6 and P7 come first.
+
+---
+
 ## Progress Log
 
 | Date | Change | Commit |
@@ -1507,6 +1541,7 @@ ORDER BY skill, phase;
 | 2026-05-12 | View 15 renamed to Cost Impact Report, spec added, priority raised to Medium | - |
 | 2026-05-15 | EXPL-01: Analysis SQLite exploration item added to roadmap | - |
 | 2026-05-18 | Code-Graph Phase 3 SQLite-first analysis spec added | - |
+| 2026-12-21 | EXPL-02: Result confidence audit and proposals added (research branch) | - |
 
 ---
 

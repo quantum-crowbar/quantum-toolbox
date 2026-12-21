@@ -23,6 +23,7 @@ This directory contains developer specifications for AI-related tooling and proc
 | [roadmap-skills-spec.md](roadmap-skills-spec.md) | **NEW**: Roadmap building and analysis capabilities |
 | [output-directories-spec.md](output-directories-spec.md) | Default output directory conventions |
 | [tooling-research.md](tooling-research.md) | Diagram export and presentation tooling research |
+| [result-confidence-research.md](result-confidence-research.md) | Result confidence audit: claim checking, provenance, trust base (EXPL-02) |
 
 ## Roadmaps
 
