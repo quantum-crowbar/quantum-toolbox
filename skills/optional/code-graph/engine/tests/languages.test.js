@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const IDS = ['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc'];
+const IDS = ['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc', 'python'];
 
 for (const id of IDS) {
   test(`lib/lang-${id}.js exports the language interface`, () => {

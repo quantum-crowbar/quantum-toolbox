@@ -535,6 +535,8 @@ If applicable, show:
 
 **Goal**: Assess existing documentation accuracy
 
+**With the `doc-check` skill enabled**: run it first and fill 5.1 and 5.2 from `doc_check/results.json`. Do not judge by hand a fact the script has already decided.
+
 #### 5.1 Coverage Assessment
 
 | Area | Documented | Accurate | Notes |

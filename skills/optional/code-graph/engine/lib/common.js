@@ -15,6 +15,8 @@ const EXCLUDE_DIRS = new Set([
   // native mobile (Kotlin/Swift) build/vendor/tooling output
   'Pods', 'Carthage', 'Frameworks', 'LocalPackages', 'Tuist', 'DerivedData', 'xcuserdata',
   '.gradle', 'gradle', 'fastlane', '.build', 'buildSrc', 'captures', '.mvn',
+  // Python environments and caches
+  'venv', '.venv', 'site-packages', '__pycache__', '.tox', '.mypy_cache', '.eggs',
   // Go vendored dependencies
   'vendor',
   // consumer-specific excludes from code-graph.config.json
@@ -205,6 +207,10 @@ function firstChildOfType(node, type) {
   return null;
 }
 
+// Version of the tables in code_graph.sqlite. Raise it when a table changes; an older graph is then rebuilt in full.
+const SCHEMA_VERSION = '2';
+
 module.exports = {
+  SCHEMA_VERSION,
   Parser, EXCLUDE_DIRS, REPO_EXCLUDE_PREFIXES, DECISION_TYPES, REASON_EXTERNAL, REASON_MISSING_REPO, REASON_DYNAMIC, REASON_TYPE_ALIAS, FRAMEWORK_ALLOWLIST, classifyMemberReason, STDLIB_MEMBERS, countParseErrors, parseSource, parseCoverage, cov, rel, nid, collectFiles, countDecisionNodes, isInsideConditional, calcTags, firstChildOfType,
 };

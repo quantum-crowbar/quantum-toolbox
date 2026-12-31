@@ -13,6 +13,7 @@ const cases = {
   ruby: { grammar: () => require('tree-sitter-ruby'), src: 'class A\n  def f(x)\n    g(x)\n  end\n  def g(x); x; end\nend\n', fn: ['method'] },
   objc: { grammar: () => require('tree-sitter-objc'), src: '@implementation A\n- (int)f:(int)x { return [self g:x]; }\n- (int)g:(int)x { return x; }\n@end\n', fn: ['method_definition'] },
   go: { grammar: () => require('tree-sitter-go'), src: 'package main\nfunc f(a int) int { return g(a) }\nfunc g(a int) int { return a }\n', fn: ['function_declaration'] },
+  python: { grammar: () => require('tree-sitter-python'), src: 'def f(a):\n    return g(a)\n\ndef g(a):\n    return a\n', fn: ['function_definition'] },
 };
 
 function count(node, types) {

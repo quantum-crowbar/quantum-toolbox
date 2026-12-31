@@ -1,9 +1,10 @@
 'use strict';
-// Engine shared by the Kotlin and Swift extractors; language specifics arrive as hooks (recoverParse, onDecl, onCall).
+// Engine shared by the Kotlin and Swift extractors; language specifics arrive as hooks (recoverParse, onDecl).
 const fs = require('node:fs');
 const { Parser, REPO_EXCLUDE_PREFIXES, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, classifyMemberReason, STDLIB_MEMBERS, parseSource, cov, rel, nid, collectFiles, countDecisionNodes, isInsideConditional, calcTags, firstChildOfType } = require('./common');
 const { findField, resolveDep, findReturnType, findMembers, implementationsOf } = require('./typing');
 const { dirOf } = require('./registry');
+const links = require('./links');
 
 // ─── Kotlin / Swift (native mobile) ─────────────────────────────────────────
 // Both grammars share the same shape for our purposes: a container
@@ -412,7 +413,7 @@ function processCLikeRepo(repoName, db, ins, opts) {
       }
       if (d.abstract) tc.abstractIds.add(d.id);
     }
-    perFile.set(abs, { fp, decls, allNames });
+    perFile.set(abs, { fp, root: tree.rootNode, decls, allNames });
   }
   for (const [name, info] of tc.types) {
     for (const s of info.supers) {
@@ -468,7 +469,6 @@ function processCLikeRepo(repoName, db, ins, opts) {
               // before the typed and repo-wide name fallbacks.
               let targets = [], cands = null, typedMiss = null;
               const isMember = !!(callee && callee.type === 'navigation_expression');
-              if (opts.onCall && isMember) opts.onCall(child, name, fp, d, repoName, ins);
               if (isSelfReceiver && d.className) {
                 const same = byNameAnywhere.get(`${d.className}.${name}`);
                 if (same && same.length === 1) targets = [{ id: same[0], how: 'same-class' }];
@@ -530,6 +530,7 @@ function processCLikeRepo(repoName, db, ins, opts) {
   }
 
   process.stdout.write(` → ${String(edgeCount).padStart(6)} edges\n`);
+  links.scan({ lang: opts.langLabel, repoName, db, ins, files: [...perFile.values()] });
   return { nodeCount, edgeCount };
 }
 

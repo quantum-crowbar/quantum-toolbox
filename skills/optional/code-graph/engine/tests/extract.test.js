@@ -25,13 +25,14 @@ function resolutions(repo, from, to) {
     WHERE a.repo = ? AND a.name = ? AND b.name = ? AND e.type = 'call'`).all(repo, from, to).map(x => x.r);
 }
 
-test('schema v1 tables and metadata exist', () => {
+test('schema v2 tables and metadata exist', () => {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name));
-  for (const t of ['nodes', 'edges', 'edges_suppressed', 'unresolved_calls', 'edge_candidates', 'http_calls',
+  for (const t of ['nodes', 'edges', 'edges_suppressed', 'unresolved_calls', 'edge_candidates', 'offers_uses',
     'repos', 'parse_coverage', 'meta', 'vw_cycles', 'vw_entry_traces']) {
     assert.ok(tables.has(t), `missing table ${t}`);
   }
-  assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get().v, '1');
+  assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get().v, '2');
+  assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'http_calls'").get());
   assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'lastRunMode'").get().v, 'full');
 });
 
@@ -145,4 +146,20 @@ test('repo state records the commit and the engine hash', () => {
     assert.match(r.engine_hash, /^[a-f0-9]{64}$/, r.name);
     assert.ok(r.language, r.name);
   }
+});
+
+test('Python: imports, fields, inheritance and overloads', () => {
+  assert.deepEqual(resolutions('pyJobs', 'main', 'open_store'), ['import', 'import']);     // through the package's __init__.py
+  assert.deepEqual(resolutions('pyJobs', 'main', '__init__'), ['same-file']);
+  assert.deepEqual(resolutions('pyJobs', 'main', 'loop'), ['receiver-type']);
+  assert.deepEqual(resolutions('pyJobs', 'step', 'save'), ['receiver-type', 'receiver-type']); // typed parameter, module alias
+  assert.deepEqual(resolutions('pyJobs', 'loop', 'step'), ['receiver-type']);
+  assert.deepEqual(resolutions('pyJobs', 'check', 'check'), ['receiver-type']);
+  assert.deepEqual(resolutions('pyJobs', 'open_store', '__init__'), ['same-file']);            // inherited from Base
+  const targets = db.prepare("SELECT DISTINCT b.location l FROM edges e JOIN nodes b ON b.id = e.to_node WHERE b.repo = 'pyJobs' AND b.name = 'open_store'").all().map(r => r.l);
+  assert.deepEqual(targets, ['jobs/store.py:23']); // the function, not its @overload
+  const reasons = Object.fromEntries(db.prepare("SELECT callee_text c, reason r FROM unresolved_calls WHERE repo = 'pyJobs'").all().map(x => [x.c, x.r]));
+  assert.ok(Object.keys(reasons).every(c => !/save\b(?!")/.test(c)), JSON.stringify(reasons));
+  const dead = db.prepare("SELECT name FROM nodes WHERE repo = 'pyJobs' AND is_dead_code = 1").all().map(r => r.name);
+  assert.deepEqual(dead, []);
 });

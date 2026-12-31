@@ -104,7 +104,7 @@ Quick reference for code graph analysis completion.
 
 ## Phase 3.6: Coverage Scorecard
 
-- [ ] `repoCoverage`, `languageCoverage`, `crossRepoMechanismCoverage`, `edgeResolutionCoverage`
+- [ ] `repoCoverage`, `languageCoverage`, `crossRepoMechanismCoverage`, `serviceLinkCoverage`, `edgeResolutionCoverage`
       all computed
 - [ ] `edgeResolutionCoverage` reported both blended AND per-language — never blended-only
 - [ ] Every metric below 100% has a named reason recorded in `stats.gaps` (missing grammar,
@@ -139,7 +139,7 @@ Quick reference for code graph analysis completion.
 
 - [ ] `analysis/09-code-graph.md` created
   - [ ] Extraction summary table complete
-  - [ ] Coverage Scorecard table complete (all 4 metrics + gap reasons)
+  - [ ] Coverage Scorecard table complete (all metrics + gap reasons)
   - [ ] Edge Resolution Coverage per-language table complete (not blended-only)
   - [ ] Unresolved Calls by reason table complete (4 canonical reasons)
   - [ ] Complexity hotspots table (top 10)

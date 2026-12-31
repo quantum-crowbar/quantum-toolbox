@@ -33,6 +33,7 @@ Active development plans:
 | [arch-analysis-skills-roadmap.md](arch-analysis-skills-roadmap.md) | Architectural analysis skill expansion | Complete |
 | [togaf-skill-family-roadmap.md](togaf-skill-family-roadmap.md) | TOGAF framework as layered skill family | Complete |
 | [ROADMAP-TRACKER.md](ROADMAP-TRACKER.md) | Overall project roadmap and progress tracker | Active |
+| [3.5-metarepo-test-plan.md](3.5-metarepo-test-plan.md) | How to test 3.5 on a real metarepo, decide, and release it | Active |
 
 ## Structure
 

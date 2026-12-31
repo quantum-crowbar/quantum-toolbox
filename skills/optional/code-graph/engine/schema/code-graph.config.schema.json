@@ -14,22 +14,36 @@
         "code": { "type": "string" },
         "graph": { "type": "string" },
         "docs": { "type": "string" },
+        "docCheck": { "type": "string" },
         "manifest": { "type": "string" }
       },
-      "description": "Locations relative to the metarepo root when they differ from the defaults: registry (default specs/repos.json, else repos.json), code (code), graph (code_graph), docs (docs/architecture-docs), manifest (specs/analysis-manifest.json). The registry may be {repositories:[...]}, {repos:[...]} or a bare list; each entry's directory under code/ comes from its path (or localPath), else its name."
+      "description": "Locations relative to the metarepo root when they differ from the defaults: registry (default specs/repos.json, else repos.json), code (code), graph (code_graph), docs (docs/architecture-docs), docCheck (doc_check), manifest (specs/analysis-manifest.json). The registry may be {repositories:[...]}, {repos:[...]} or a bare list; each entry's directory under code/ comes from its path (or localPath), else its name."
     },
     "exclude": {
       "type": "array",
       "items": { "type": "string" },
       "description": "Directory names skipped during extraction, added to the engine defaults."
     },
+    "docCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "documents": { "type": "array", "items": { "type": "string" }, "description": "Files and directories to check, relative to the metarepo root (for example code/orders/README.md). Mirrored pages in the manifest are always included." }
+      },
+      "description": "Documents whose facts cg-doc-check.js checks against the code."
+    },
     "extraLanguages": {
       "type": "object",
       "additionalProperties": {
         "type": "array",
-        "items": { "type": "string", "enum": ["ts", "java", "kotlin", "swift", "go", "ruby", "objc"] }
+        "items": { "type": "string", "enum": ["ts", "java", "kotlin", "swift", "go", "ruby", "objc", "python"] }
       },
       "description": "Languages extracted in addition to a repo's primary language, keyed by repo name."
+    },
+    "serviceHosts": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Repo that answers on a host, for hosts whose name does not resemble the repo's: { \"checkout-core.internal\": \"orders\" }."
     },
     "ignoreLanguages": {
       "type": "array",

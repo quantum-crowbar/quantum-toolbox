@@ -22,6 +22,7 @@ const paths = user.paths || {};
 const at = (env, key, ...fallback) => path.resolve(env || (paths[key] ? path.join(root, paths[key]) : path.join(root, ...fallback)));
 const codeDir = at(process.env.CG_CODE_DIR, 'code', 'code');
 const graphDir = at(process.env.CG_GRAPH_DIR, 'graph', 'code_graph');
+const docCheckDir = at(process.env.CG_DOC_CHECK_DIR, 'docCheck', 'doc_check');
 const docsDir = at(process.env.CG_DOCS_DIR, 'docs', 'docs', 'architecture-docs');
 
 // The registry sits in specs/repos.json or repos.json depending on the metarepo; first one that exists wins.
@@ -41,6 +42,7 @@ module.exports = {
   codeDir,
   graphDir,
   docsDir,
+  docCheckDir,
   dbPath: path.join(graphDir, 'code_graph.sqlite'),
   summaryPath: path.join(graphDir, 'extraction-summary.json'),
   statsPath: path.join(graphDir, 'stats.json'),

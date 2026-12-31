@@ -142,6 +142,7 @@ Master tracking document for all skill development roadmaps.
 | **--- BOOTSTRAP IMPROVEMENTS ---** | | | |
 | /start: inline skills + commands snapshot (enabled/available marking) | - | 🟢 Complete | High |
 | /upgrade command: pull latest, diff new skills/views/templates, re-run affected analysis | - | 🟢 Complete | High |
+| [Toolbox 3.5](3.5-metarepo-test-plan.md): service links, JS/TS lookups, Python, document check | Built | 🟡 Metarepo test | High |
 
 Legend: 🟢 Complete | 🟡 In Progress | ⚪ Planned | 🔴 Blocked
 

@@ -25,11 +25,12 @@ const { tierOf } = require('./cg-confidence');
 const cgConfig = require('./lib/config');
 const { engineHash } = require('./lib/engine-hash');
 const { repoState, stateKey } = require('./lib/git');
-const { collectFiles, REPO_EXCLUDE_PREFIXES, cov } = require('./lib/common');
+const links = require('./lib/links');
+const { SCHEMA_VERSION, collectFiles, REPO_EXCLUDE_PREFIXES, cov, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, REASON_MISSING_REPO } = require('./lib/common');
 
 // One module per language (lib/lang-*.js), each exporting { id, EXTS, EXCLUDE_SUFFIXES, process }. Order matters: when a repo
 // has no "language" field, the extension group with the most files wins and ties go to the earlier entry.
-const LANGS = Object.fromEntries(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc'].map(id => [id, require(`./lib/lang-${id}`)]));
+const LANGS = Object.fromEntries(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc', 'python'].map(id => [id, require(`./lib/lang-${id}`)]));
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 const ROOT      = cgConfig.root;
@@ -148,18 +149,29 @@ CREATE TABLE edge_candidates (
   candidate_ids   TEXT
 );
 
--- Outbound HTTP-ish call sites (SDK/adapter/client call expressions whose
--- first argument looks like a URL path). Populated only for nodes already
--- tagged 'external' by calcTags(). Cross-referenced against nodes.route_path/
--- route_method by scripts/cg-cross-repo.js to populate cross-repo edges.
-CREATE TABLE http_calls (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  node_id       TEXT NOT NULL,
-  repo          TEXT NOT NULL,
-  method        TEXT,
-  path_literal  TEXT,
-  raw_text      TEXT
+-- What each repo offers to others and what it uses (lib/links). cg-cross-repo.js joins the two sides and fills status.
+--   role   offer (route, consumer, gRPC service, GraphQL field) | use (request, producer, client, operation)
+--          | bind (queue \`host\` receives what is sent to \`name\`) | define (gRPC service in a .proto file)
+--   name   path, topic, queue, service or field; '*' stands for a part only known at runtime; NULL when nothing is readable
+--   host   HTTP: the host of the address; bind: the queue or subscription; define: the proto package
+CREATE TABLE offers_uses (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id   TEXT,
+  repo      TEXT NOT NULL,
+  role      TEXT NOT NULL,
+  kind      TEXT NOT NULL,      -- http | queue | grpc | graphql
+  mechanism TEXT NOT NULL,      -- http | openapi | kafka | amqp | sqs | sns | pubsub | grpc | graphql
+  method    TEXT,
+  name      TEXT,
+  host      TEXT,
+  hints     TEXT DEFAULT '[]',  -- names met while reading the address or topic, such as ORDERS_URL
+  raw_text  TEXT,
+  location  TEXT,
+  source    TEXT DEFAULT 'code', -- code | config | openapi | proto | schema
+  status    TEXT                 -- set by the cross-repo pass, see lib/links/match.js
 );
+CREATE VIEW http_calls AS
+  SELECT id, node_id, repo, method, name AS path_literal, raw_text FROM offers_uses WHERE role = 'use' AND kind = 'http';
 
 -- Repository metadata from the registry (specs/repos.json) plus per-repo extraction state
 CREATE TABLE repos (
@@ -211,7 +223,6 @@ CREATE TABLE meta (
   value TEXT
 );
 `;
-const SCHEMA_VERSION = '1';
 
 
 
@@ -246,32 +257,41 @@ const SCHEMA_VERSION = '1';
 
 
 
-// Computes edgeResolutionCoverage (quantum-toolbox 3.6) blended AND per
-// language — a single blended figure can't distinguish a genuine regression
-// from the expected effect of adding a harder-to-resolve language (see
-// workflow 3.6 / README.md Coverage Scorecard).
-function computeEdgeResolutionCoverage(db, repos) {
-  const langByRepo = new Map(repos.map(r => [r.name, r.lang]));
-  const edgesByRepo = new Map(
-    db.prepare('SELECT from_repo r, COUNT(*) n FROM edges GROUP BY from_repo').all().map(x => [x.r, x.n])
-  );
-  const unresByRepo = new Map(
-    db.prepare('SELECT repo r, COUNT(*) n FROM unresolved_calls GROUP BY repo').all().map(x => [x.r, x.n])
-  );
-  const byLang = {};
-  let totalE = 0, totalU = 0;
-  for (const [repo, lang] of langByRepo) {
-    const e = edgesByRepo.get(repo) || 0;
-    const u = unresByRepo.get(repo) || 0;
-    totalE += e; totalU += u;
-    if (!byLang[lang]) byLang[lang] = { e: 0, u: 0 };
-    byLang[lang].e += e; byLang[lang].u += u;
+// Languages of a file by extension, so a repo extracted with several languages is reported under each of them.
+const LANG_BY_EXT = Object.entries(LANGS).flatMap(([id, l]) => l.EXTS.map(e => [e, id])).sort((a, b) => b[0].length - a[0].length);
+const langOfFile = f => (LANG_BY_EXT.find(([e]) => f.endsWith(e)) || [null, 'other'])[1];
+
+// A call whose name no function in the repo carries cannot be a call to the repo's own code, whatever the receiver is, so
+// it is counted as a library call instead of a lookup that failed.
+function reclassifyLibraryCalls(db, repo) {
+  const own = new Set(db.prepare('SELECT DISTINCT name FROM nodes WHERE repo = ?').all(repo).map(r => r.name));
+  const upd = db.prepare('UPDATE unresolved_calls SET reason = ? WHERE id = ?');
+  db.exec('BEGIN');
+  for (const u of db.prepare('SELECT id, callee_text t FROM unresolved_calls WHERE repo = ? AND reason = ? AND candidate_count = 0').all(repo, REASON_TYPE_ALIAS)) {
+    if (!u.t || u.t.length >= 80) continue; // cut off: the called name may be missing
+    const m = /([\w$]+[?!]?)\s*(<[^<>]*>)?$/.exec(u.t);
+    if (m && !own.has(m[1])) upd.run(REASON_EXTERNAL, u.id);
   }
-  const byLanguage = {};
-  for (const [lang, { e, u }] of Object.entries(byLang)) {
-    byLanguage[lang] = `${(e + u) ? Math.round(e / (e + u) * 100) : 0}%`;
-  }
-  const overall = `${(totalE + totalU) ? Math.round(totalE / (totalE + totalU) * 100) : 0}%`;
+  db.exec('COMMIT');
+}
+
+// How many calls got a target. Library calls are counted apart: they are not a gap. `own` calls are the resolved ones plus
+// every call that could be to the repo's own code, so the percentage is a lower bound. Each call site counts once, also when
+// it was linked to several implementations.
+function computeCallCoverage(db) {
+  const blank = () => ({ resolved: 0, unknown: 0, dynamic: 0, missingRepo: 0, library: 0 });
+  const overall = blank(), byLanguage = {};
+  const add = (file, key, n) => {
+    const lang = langOfFile(file);
+    if (!byLanguage[lang]) byLanguage[lang] = blank();
+    byLanguage[lang][key] += n; overall[key] += n;
+  };
+  for (const r of db.prepare(`SELECT f, COUNT(*) n FROM (SELECT DISTINCT a.file_path f, e.from_node, e.call_site, b.name
+      FROM edges e JOIN nodes a ON a.id = e.from_node JOIN nodes b ON b.id = e.to_node WHERE e.type = 'call') GROUP BY f`).all()) add(r.f, 'resolved', r.n);
+  const KEY = { [REASON_EXTERNAL]: 'library', [REASON_DYNAMIC]: 'dynamic', [REASON_MISSING_REPO]: 'missingRepo' };
+  for (const r of db.prepare('SELECT n.file_path f, u.reason, COUNT(*) n FROM unresolved_calls u JOIN nodes n ON n.id = u.from_node GROUP BY 1, 2').all()) add(r.f, KEY[r.reason] || 'unknown', r.n);
+  const pct = c => { const own = c.resolved + c.unknown + c.dynamic + c.missingRepo; return own ? `${Math.round(c.resolved / own * 100)}%` : 'n/a'; };
+  for (const c of [overall, ...Object.values(byLanguage)]) c.ownCallCoverage = pct(c);
   return { overall, byLanguage };
 }
 
@@ -306,6 +326,14 @@ function preflightSizeEstimate() {
 }
 
 // Language processors share the same insert statements; a repo may run several (primary plus configured extras).
+// Syntax trees live outside the memory Node watches, so without a nudge the trees of every earlier repo stay until the end.
+let collectGarbage = null;
+function freeSyntaxTrees() {
+  if (process.memoryUsage().rss < 1e9) return;
+  if (!collectGarbage) { require('node:v8').setFlagsFromString('--expose-gc'); collectGarbage = require('node:vm').runInNewContext('gc'); }
+  collectGarbage();
+}
+
 function processRepoLanguage(lang, name, db, ins) {
   return (LANGS[lang] || LANGS.ts).process(name, db, ins);
 }
@@ -329,7 +357,7 @@ function purgeRepo(db, name, dropRepoRow) {
   db.prepare('DELETE FROM edge_candidates WHERE from_node IN (SELECT id FROM nodes WHERE repo = ?)').run(name);
   db.prepare('DELETE FROM edges WHERE from_repo = ?').run(name);
   db.prepare('DELETE FROM unresolved_calls WHERE repo = ?').run(name);
-  db.prepare('DELETE FROM http_calls WHERE repo = ?').run(name);
+  db.prepare('DELETE FROM offers_uses WHERE repo = ?').run(name);
   db.prepare('DELETE FROM nodes WHERE repo = ?').run(name);
   db.prepare('DELETE FROM parse_coverage WHERE repo = ?').run(name);
   if (dropRepoRow) db.prepare('DELETE FROM repos WHERE name = ?').run(name);
@@ -338,7 +366,7 @@ function purgeRepo(db, name, dropRepoRow) {
 // ─── Main ─────────────────────────────────────────────────────────────────────
 function main() {
   console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('  Code Graph Extraction v2 — tree-sitter (TS/JS + Java)');
+  console.log('  Code Graph Extraction v2 — tree-sitter');
   console.log(`  Started: ${new Date().toISOString()}`);
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
@@ -448,13 +476,13 @@ function main() {
         if (n > 1) candStmt.run(from, text, site, n, JSON.stringify(cands.slice(0, 5)));
       },
     },
-    httpCall: db.prepare(`INSERT INTO http_calls (node_id,repo,method,path_literal,raw_text)
-      VALUES (?,?,?,?,?)`),
+    link: db.prepare(`INSERT INTO offers_uses (node_id,repo,role,kind,mechanism,method,name,host,hints,raw_text,location,source)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`),
   };
 
   console.log(`\n  Database: ${path.relative(ROOT, DB_PATH)}\n  Extracting repos:\n`);
 
-  const byLang = { ts: 0, java: 0, kotlin: 0, swift: 0, go: 0, ruby: 0, objc: 0 };
+  const byLang = { ts: 0, java: 0, kotlin: 0, swift: 0, go: 0, ruby: 0, objc: 0, python: 0 };
   for (const { lang } of REPOS) byLang[lang in byLang ? lang : 'ts']++;
 
   const insCov = db.prepare(`INSERT OR REPLACE INTO parse_coverage
@@ -463,13 +491,18 @@ function main() {
   for (const { name, lang, extra } of targets) {
     if (args.refresh) purgeRepo(db, name, false);
     for (const l of [lang, ...extra.filter(x => x !== lang)]) processRepoLanguage(l, name, db, ins);
+    reclassifyLibraryCalls(db, name);
+    links.finishRepo(name, db, ins);
     const c = cov(name);
     insCov.run(name, c.discovered, c.readFailed, c.parseFailed, c.withSyntaxErrors, c.withNodes);
     updRepo.run(lang, stateKey(states.get(name)), engineHash(name, [lang, ...extra]), new Date().toISOString(), name);
+    freeSyntaxTrees();
   }
   const noSource = [...registryNames].filter(n => !known.has(n) && fs.existsSync(dirOf(n))
     && (!args.refresh || (args.repos || []).includes(n)));
   for (const name of noSource) {
+    db.prepare('DELETE FROM offers_uses WHERE repo = ?').run(name);
+    links.finishRepo(name, db, ins); // a repo that only holds .proto, OpenAPI or schema files
     updRepo.run(null, stateKey(repoState(dirOf(name))), engineHash(name, []), new Date().toISOString(), name);
   }
   setMeta.run('engineHash', hash);
@@ -495,7 +528,9 @@ function main() {
     UPDATE nodes SET is_dead_code = 0;
     UPDATE nodes SET fan_in  = (SELECT COUNT(*) FROM edges WHERE to_node   = nodes.id);
     UPDATE nodes SET fan_out = (SELECT COUNT(*) FROM edges WHERE from_node = nodes.id);
-    UPDATE nodes SET is_dead_code = 1 WHERE fan_in = 0 AND is_entry_point = 0 AND tags NOT LIKE '%"abstract"%' AND tags NOT LIKE '%"closure"%';
+    -- A module node is top-level code; a closure or a referenced function is handed over as a value, so no call to it is visible.
+    UPDATE nodes SET is_dead_code = 1 WHERE fan_in = 0 AND is_entry_point = 0 AND type != 'module' AND tags NOT LIKE '%"abstract"%'
+      AND tags NOT LIKE '%"closure"%' AND tags NOT LIKE '%"referenced"%' AND tags NOT LIKE '%"implicit"%';
 
     CREATE INDEX idx_n_fan    ON nodes(fan_in DESC);
     CREATE INDEX idx_n_dead   ON nodes(is_dead_code);
@@ -710,12 +745,16 @@ function main() {
     largestCycleSize: sccs.length ? sccs[0].length : 0,
   };
   s.deadRate    = s.nodes ? Math.round(s.dead / s.nodes * 100) : 0;
-  s.resolveRate = (s.edges + s.unresolved) ? Math.round(s.edges / (s.edges + s.unresolved) * 100) : 0;
+  s.callCoverage = computeCallCoverage(db);
+  s.resolveRate = parseInt(s.callCoverage.overall.ownCallCoverage, 10) || 0;
   s.unresolvedByReason = Object.fromEntries(
     db.prepare('SELECT reason, COUNT(*) n FROM unresolved_calls GROUP BY reason ORDER BY n DESC').all()
       .map(r => [r.reason, r.n])
   );
-  s.edgeResolutionCoverage = computeEdgeResolutionCoverage(db, REPOS);
+  s.edgeResolutionCoverage = {
+    overall: s.callCoverage.overall.ownCallCoverage,
+    byLanguage: Object.fromEntries(Object.entries(s.callCoverage.byLanguage).map(([l, c]) => [l, c.ownCallCoverage])),
+  };
   {
     // Confidence of the edges that were kept, and how many calls were dropped as ambiguous.
     const langByRepo = new Map(REPOS.map(r => [r.name, r.lang]));
@@ -783,10 +822,13 @@ function main() {
   console.log(`  Dead code:    ${s.dead.toLocaleString()} (${s.deadRate}%)`);
   console.log(`  Cross-repo:   ${s.cross.toLocaleString()}`);
   console.log(`  Complex>10:   ${s.complex}`);
-  console.log(`  Edge resolve: ${s.resolveRate}% (${s.unresolved.toLocaleString()} unresolved)`);
+  {
+    const c = s.callCoverage.overall;
+    console.log(`  Own calls:    ${c.ownCallCoverage} linked (${c.resolved.toLocaleString()} linked, ${(c.unknown + c.dynamic + c.missingRepo).toLocaleString()} without a target; ${c.library.toLocaleString()} library calls counted apart)`);
+  }
   console.log(`  Entry traces: ${s.entryTraces}  |  Cycles (SCC>1): ${s.cycles}  |  Largest cycle: ${s.largestCycleSize} nodes`);
   console.log(`  Backend tier: ${s.backendDecision.tier} (pre-flight ~${s.backendDecision.nodeEstimate.toLocaleString()} nodes est. vs. ${s.backendDecision.actualNodes.toLocaleString()} actual)`);
-  console.log('  Edge resolve by language:');
+  console.log('  Own calls linked, by language:');
   for (const [lang, pct] of Object.entries(s.edgeResolutionCoverage.byLanguage))
     console.log(`    ${lang.padEnd(10)} ${pct}`);
   console.log('  Unresolved by reason:');
@@ -806,7 +848,7 @@ function main() {
   const summary = {
     ...s,
     generatedAt: new Date().toISOString(),
-    method: 'tree-sitter (TS/JS, Java, Kotlin, Swift, Go, Ruby, Objective-C grammars) + node:sqlite',
+    method: 'tree-sitter (TS/JS, Java, Kotlin, Swift, Go, Ruby, Objective-C, Python grammars) + node:sqlite',
     reposScanned: REPOS.length,
     reposDetail: REPOS,
     reposByLanguage: byLang,
@@ -821,7 +863,7 @@ function main() {
       'unresolved_calls.reason uses the quantum-toolbox required closed enum ' +
         '(external-package | missing-repo | dynamic | type-alias) — see edgeResolutionCoverage ' +
         'and unresolvedByReason above for the honest, per-language breakdown; the blended ' +
-        'resolveRate alone is not sufficient to judge coverage quality (3.6).',
+        'resolveRate alone is not sufficient to judge coverage quality.',
       `Java (${reposOf('java')}) uses same-file + repo-wide-heuristic resolution plus ` +
         'receiver typing; no classpath/DI-container-based cross-file resolution (e.g. @Autowired, Spring ' +
         'bean wiring) — lower precision expected on DI-heavy repos. ' +

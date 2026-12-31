@@ -1,37 +1,18 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Cross-repo correlation — post-processing pass over code_graph/code_graph.sqlite.
+ * Cross-repo pass over code_graph/code_graph.sqlite. cg-extract.js resolves calls inside one repo; this pass adds what connects
+ * repos, and never guesses silently:
  *
- * cg-extract.js's call-resolution pass (Pass 2) only ever resolves calls
- * within a single repo (byNameAnywhere/allNames/importsMap are all rebuilt
- * per-repo in processTsRepo). This script closes that gap with TWO
- * independent, additive correlation passes — each only recording a link
- * when the evidence is certain, never guessed:
+ * 1. Service links: joins the `offers_uses` table (HTTP, queues, gRPC, GraphQL), see lib/links/match.js. Fills `edges` with
+ *    type 'http', `mechanism_edges`, and a status for every use, linked or not.
+ * 2. Package dependencies: `import ... from '<pkg>'` and Maven coordinates against the packages the cloned repos publish.
+ *    Stored in `cross_repo_dependencies` and not as call edges: many such imports only share types.
+ * 3. Coverage scorecard: what was found, what was linked and what is missing, written to stats.json and the manifest.
  *
- * 1. HTTP path/method correlation (runHttpCorrelation) — matches server-side
- *    routes (nodes.route_method/route_path) against outbound call sites
- *    (http_calls, populated from calls made by nodes already tagged
- *    'external'). Inserts `edges` rows with type='http', is_cross_repo=1.
- *    Empirically low-yield in this codebase: most internal service-to-service
- *    traffic goes through published SDK packages rather than raw HTTP calls
- *    with a literal URL visible in the calling repo — see pass 2.
+ * Every pass clears its own rows first, so running it again gives the same result.
  *
- * 2. Import/package-dependency correlation (runImportCorrelation) — matches
- *    `import ... from '<pkg>'` specifiers against a ground-truth map of
- *    package.json `name` fields collected from every cloned repo (including
- *    monorepo sub-packages, e.g. a monorepo's packages/sdk publishing
- *    `@org/service-sdk`). This is deliberately NOT recorded as a
- *    call edge — many such imports are type-only (shared request/response
- *    contracts), not a traceable runtime invocation. It's recorded as a
- *    distinct `cross_repo_dependencies` table: "repo A structurally depends
- *    on repo B via package P", counted per distinct importing file.
- *
- * Both passes are safe to re-run: each clears only its own previously
- * inserted rows before re-inserting, so re-running never double-counts and
- * never touches cg-extract.js's own same-repo edges/unresolved_calls.
- *
- * Usage: node scripts/cg-cross-repo.js
+ * Usage: node cg-cross-repo.js
  */
 
 const path = require('node:path');
@@ -43,6 +24,8 @@ const TSX = require('tree-sitter-typescript').tsx;
 
 const cgConfig = require('./lib/config');
 const { detectPresence: detectMechanismPresence } = require('./lib/mechanisms');
+const linkMatcher = require('./lib/links/match');
+const { loadConfig } = require('./lib/links/config-values');
 
 const ROOT = cgConfig.root;
 const CODE_DIR = cgConfig.codeDir;
@@ -55,163 +38,6 @@ const EXCLUDE_DIRS = new Set([
   'node_modules', '.git', 'dist', 'build', 'out', 'compiled', 'target',
   '__generated__', 'generated', '.next', 'coverage', '.turbo',
 ]);
-
-function normalizePath(p) {
-  if (!p) return null;
-  let n = p.trim().toLowerCase();
-  n = n.split('?')[0];               // strip query string
-  if (!n.startsWith('/') && !n.startsWith('*')) n = `/${n}`; // `gw/chk/x` and `/gw/chk/x` are the same path
-  n = n.replace(/\/+$/, '') || '/';  // strip trailing slash
-  n = n
-    .split('/')
-    .map(seg => (/^(:|\{).*|^\*$/.test(seg) ? '*' : seg)) // :id / {id} / * -> *
-    .join('/');
-  return n;
-}
-
-// quantum-toolbox code-graph workflow 2.6.3 "near-miss diagnostics": a silent
-// 0 is indistinguishable from a broken matcher, so when correlation finds no
-// matches despite candidates existing on both sides, surface the closest
-// non-matching pairs by string similarity instead.
-function levenshtein(a, b) {
-  const m = a.length, n = b.length;
-  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = 0; i <= m; i++) dp[i][0] = i;
-  for (let j = 0; j <= n; j++) dp[0][j] = j;
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = a[i - 1] === b[j - 1]
-        ? dp[i - 1][j - 1]
-        : 1 + Math.min(dp[i - 1][j - 1], dp[i - 1][j], dp[i][j - 1]);
-  return dp[m][n];
-}
-function pathSimilarity(a, b) {
-  if (!a || !b) return 0;
-  const maxLen = Math.max(a.length, b.length) || 1;
-  return 1 - levenshtein(a, b) / maxLen;
-}
-function logNearMisses(label, inbound, outbound, { repoOf, methodOf, pathOf }) {
-  if (inbound.length === 0 || outbound.length === 0) return;
-  const scored = [];
-  for (const c of outbound) {
-    const cNorm = normalizePath(pathOf(c));
-    if (!cNorm) continue;
-    for (const r of inbound) {
-      if (repoOf(r) === repoOf(c)) continue; // only cross-repo pairs are candidates
-      const rNorm = normalizePath(pathOf(r));
-      if (!rNorm) continue;
-      scored.push({ score: pathSimilarity(cNorm, rNorm), c, r, cNorm, rNorm });
-    }
-  }
-  scored.sort((a, b) => b.score - a.score);
-  console.log(`\n  \u26a0 Near-miss diagnostics (${label}) \u2014 0 matches despite ${inbound.length} inbound + ${outbound.length} outbound candidates; top 5 closest non-matching pairs by path similarity:`);
-  for (const nm of scored.slice(0, 5)) {
-    const cMethod = (methodOf(nm.c) || '').toUpperCase();
-    const rMethod = (methodOf(nm.r) || '').toUpperCase();
-    const methodFlag = cMethod === rMethod ? 'method\u2713' : `method\u2717 (${cMethod}\u2260${rMethod})`;
-    console.log(`    ${(nm.score * 100).toFixed(0)}%  ${repoOf(nm.c)}: ${cMethod} ${nm.cNorm}  ~~  ${repoOf(nm.r)}: ${rMethod} ${nm.rNorm}  [${methodFlag}]`);
-  }
-}
-
-// ─── Pass 1: HTTP path/method correlation ───────────────────────────────────
-function runHttpCorrelation(db) {
-  db.exec(`DELETE FROM edges WHERE type = 'http'`);
-
-  const routes = db.prepare(`
-    SELECT id, repo, route_method AS method, route_path AS path_literal
-    FROM nodes
-    WHERE route_path IS NOT NULL AND route_method IS NOT NULL
-  `).all();
-
-  const calls = db.prepare(`
-    SELECT id AS call_row_id, node_id, repo, method, path_literal, raw_text
-    FROM http_calls
-    WHERE path_literal IS NOT NULL
-  `).all();
-
-  console.log(`\n  Pass 1 — HTTP path/method correlation`);
-  console.log(`  Routes (inbound candidates):     ${routes.length}`);
-  console.log(`  Outbound call sites (candidates): ${calls.length}`);
-
-  const byKey = new Map(); // "METHOD /norm/path" -> [{id, repo, path_literal}]
-  for (const r of routes) {
-    const norm = normalizePath(r.path_literal);
-    if (!norm) continue;
-    const key = `${(r.method || '').toUpperCase()} ${norm}`;
-    if (!byKey.has(key)) byKey.set(key, []);
-    byKey.get(key).push(r);
-  }
-
-  const insEdge = db.prepare(`
-    INSERT INTO edges (from_node, to_node, type, call_site, from_repo, to_repo, is_cross_repo, is_async, resolution)
-    VALUES (?, ?, 'http', ?, ?, ?, 1, 0, ?)
-  `);
-
-  // Outbound calls built from a template literal (`${baseUrl}/address/validate`)
-  // normalise to a leading wildcard (`*/address/validate`): the host/base path is
-  // an unresolved expression. Those are matched by path suffix, but only when the
-  // suffix carries at least 2 literal segments (a bare `*/store/*` would match
-  // far too much) and are labelled 'base-url-suffix', a lower-confidence tier.
-  const routesByMethod = new Map(); // METHOD -> [{norm, route}]
-  for (const r of routes) {
-    const norm = normalizePath(r.path_literal);
-    if (!norm) continue;
-    const m = (r.method || '').toUpperCase();
-    if (!routesByMethod.has(m)) routesByMethod.set(m, []);
-    routesByMethod.get(m).push({ norm, route: r });
-  }
-  const literalSegments = p => p.split('/').filter(s => s && s !== '*').length;
-
-  let matched = 0;
-  let ambiguous = 0;
-  let suffixMatched = 0;
-  const byRepoPair = new Map();
-
-  for (const c of calls) {
-    const norm = normalizePath(c.path_literal);
-    if (!norm) continue;
-    const method = (c.method || '').toUpperCase();
-    let key = `${method} ${norm}`;
-    let candidates = (byKey.get(key) || []).filter(r => r.repo !== c.repo);
-    let tier = null;
-    if (candidates.length === 0 && norm.startsWith('*/')) {
-      const suffix = norm.slice(1); // drop the leading '*', keep '/address/validate'
-      if (literalSegments(suffix) >= 2) {
-        candidates = (routesByMethod.get(method) || [])
-          .filter(x => x.route.repo !== c.repo && (x.norm === suffix || x.norm.endsWith(suffix)))
-          .map(x => x.route);
-        if (candidates.length > 0) { tier = 'base-url-suffix'; key = `${method} ${suffix}`; }
-      }
-    }
-    if (candidates.length === 0) continue;
-    if (tier) suffixMatched++;
-    const confidence = tier || (candidates.length === 1 ? 'exact' : 'ambiguous');
-    if (candidates.length > 1) ambiguous++;
-    for (const route of candidates) {
-      const site = `${confidence}: ${c.raw_text} -> ${route.path_literal} [${key}]`;
-      insEdge.run(c.node_id, route.id, site.slice(0, 200), c.repo, route.repo, `http-${confidence}`);
-      matched++;
-      const pairKey = `${c.repo} -> ${route.repo}`;
-      byRepoPair.set(pairKey, (byRepoPair.get(pairKey) || 0) + 1);
-    }
-  }
-
-  console.log(`  Cross-repo edges inserted:        ${matched} (${ambiguous} call sites matched >1 repo; ${suffixMatched} call sites matched by base-url suffix)`);
-  if (byRepoPair.size > 0) {
-    console.log(`  By repo pair:`);
-    for (const [pair, n] of [...byRepoPair.entries()].sort((a, b) => b[1] - a[1])) {
-      console.log(`    ${pair.padEnd(45)} ${n}`);
-    }
-  }
-  if (matched === 0) {
-    logNearMisses('HTTP path/method', routes, calls, {
-      repoOf: x => x.repo,
-      methodOf: x => x.method,
-      pathOf: x => x.path_literal,
-    });
-  }
-  return { matched, ambiguous };
-}
 
 // ─── Pass 2: import/package-dependency correlation ─────────────────────────
 
@@ -352,7 +178,7 @@ function runMavenCorrelation(db, repoDirs, byRepoPair) {
 function runImportCorrelation(db) {
   db.exec(`DELETE FROM cross_repo_dependencies`);
 
-  console.log(`\n  Pass 2 — import/package-dependency correlation`);
+  console.log(`\n  Pass 2 — package dependencies`);
   const pkgToRepo = buildPackageNameToRepoMap();
   for (const [pkg, repo] of Object.entries(cgConfig.config.packageScopeMap || {})) pkgToRepo.set(pkg, repo);
   console.log(`  package.json files indexed (ground truth): ${pkgToRepo.size}`);
@@ -420,43 +246,6 @@ function rel(absPath, base) {
   return path.relative(base, absPath).replace(/\\/g, '/');
 }
 
-// ─── Pass 3: Kafka topic (queue) correlation ────────────────────────────────
-// quantum-toolbox code-graph workflow 2.6 — message-queue mechanism. Regex-based
-// (not AST) on purpose: topic names are almost always literal strings, or a
-// one-hop config-property/enum-member reference to one, so a targeted regex +
-// single-hop symbol resolution is "certain enough" evidence without needing
-// full framework-aware typing. Only ever records a mechanism edge when a topic
-// resolves to a literal with both a producer and a consumer in two *different*
-// repos — never guessed; unresolvable references (env-var-driven, etc.) are
-// reported as named gaps (2.6.3), never silently dropped.
-const KAFKA_PATTERNS = [
-  // KafkaJS producer: producer.send({ topic: 'x' | expr, ... })
-  { role: 'producer', lang: 'ts', kind: 'single', re: /\.send\s*\(\s*\{[^}]*?\btopic\s*:\s*(?:['"`]([^'"`]+)['"`]|([\w.]+))/gs },
-  // KafkaJS consumer: consumer.subscribe({ topic(s): 'x' | expr | [expr, expr] | shorthand })
-  { role: 'consumer', lang: 'ts', kind: 'subscribe', re: /\.subscribe\s*\(\s*\{[^}]*?\btopics?\b\s*(?::\s*(?:\[([^\]]+)\]|['"`]([^'"`]+)['"`]|([\w.]+))|(?=[,}]))/gs },
-  // NestJS microservice decorators
-  { role: 'consumer', lang: 'ts', kind: 'single', re: /@(?:EventPattern|MessagePattern)\s*\(\s*['"`]([^'"`]+)['"`]/g },
-  // Kafka .produce(TOPIC_EXPR, ...) helper wrappers (e.g. KafkaTopic.X enum member)
-  // — receiver name must itself mention "kafka" to avoid matching unrelated
-  // generic queue-producer wrappers (e.g. SQS) that happen to share the name.
-  { role: 'producer', lang: 'ts', kind: 'single', re: /\w*[Kk]afka\w*\.\s*produce\s*\(\s*(?:['"`]([^'"`]+)['"`]|([\w.]+))/g },
-  // Spring Kafka producer: kafkaTemplate.send("topic", ...)
-  { role: 'producer', lang: 'java', kind: 'single', re: /kafkaTemplate\s*\.\s*send\s*\(\s*"([^"]+)"/g },
-  // Spring Kafka consumer: @KafkaListener(topics = "x") or {"x","y"}
-  { role: 'consumer', lang: 'java', kind: 'javaListener', re: /@KafkaListener\s*\([^)]*?topics\s*=\s*(?:\{([^}]+)\}|"([^"]+)")/gs },
-];
-
-// Literal-assignment shapes used to resolve a one-hop identifier reference
-// (e.g. `this.config.topicFoo` or `KafkaTopic.EventParticipations`) back to
-// its underlying string, scoped per-repo (not cross-repo — resolution never
-// crosses a repository boundary, only correlation does).
-const TOPIC_CONST_RE = /(?:readonly\s+)?(\w*[Tt]opics?\w*)\s*[:=]\s*["'`]([^"'`]+)["'`]/g;
-
-function extractQuotedList(raw) {
-  if (!raw) return [];
-  return [...raw.matchAll(/"([^"]+)"|'([^']+)'/g)].map(m => m[1] || m[2]);
-}
-
 function collectSourceFiles(dir, exts) {
   const files = [];
   (function walk(d) {
@@ -478,289 +267,114 @@ function collectSourceFiles(dir, exts) {
   return files;
 }
 
-// Splits an array-literal interior like `this.config.a, this.config.b` into
-// individual element expressions (each still either a quoted literal or an
-// identifier chain).
-function splitArrayElements(raw) {
-  return raw.split(',').map(s => s.trim()).filter(Boolean);
+// Other names a repo goes by: its packages, its Spring application name. Hosts and settings use these.
+function repoAliases() {
+  return registry.cloned().map(e => {
+    const aliases = new Set([path.basename(e.dir)]);
+    try { const n = JSON.parse(fs.readFileSync(path.join(e.dir, 'package.json'), 'utf8')).name; if (n) aliases.add(n.split('/').pop()); } catch { /* no package.json */ }
+    const app = loadConfig(e.dir).get('spring.application.name');
+    if (app && !app.includes('\u0001')) aliases.add(app);
+    return { name: e.name, aliases: [...aliases] };
+  });
 }
 
-function parseTopicExpr(expr) {
-  const quoted = expr.match(/^['"`]([^'"`]+)['"`]$/);
-  if (quoted) return { literal: quoted[1] };
-  const ident = expr.match(/^[\w.]+$/);
-  if (ident) return { identifier: expr };
-  return null;
-}
+const pct = (a, b) => `${a}/${b} (${b ? `${Math.round(a / b * 100)}%` : 'n/a'})`;
 
-function runKafkaCorrelation(db) {
-  db.exec(`DELETE FROM mechanism_edges WHERE mechanism = 'kafka'`);
-
-  console.log(`\n  Pass 3 \u2014 Kafka topic (queue) correlation`);
-
-  const repoDirs = registry.cloned().map(e => e.name);
-
-  // repo -> { propName -> literal } (last-segment-of-identifier resolution)
-  const constsByRepo = new Map();
-  // topic -> { producers: [{repo,file}], consumers: [{repo,file}] }
-  const byTopic = new Map();
-  const record = (topic, role, repo, file) => {
-    if (!topic) return;
-    if (!byTopic.has(topic)) byTopic.set(topic, { producers: [], consumers: [] });
-    const entry = byTopic.get(topic)[role === 'producer' ? 'producers' : 'consumers'];
-    if (!entry.some(x => x.repo === repo)) entry.push({ repo, file });
-  };
-  // Evidence found (files with kafka call-site patterns) whose topic expression
-  // could not be resolved to a literal within this repo — real, honest gaps.
-  const unresolved = [];
-
-  let filesScanned = 0;
-  const filesByRepo = new Map();
-  for (const repo of repoDirs) {
-    const files = collectSourceFiles(registry.dirOf(repo), ['.ts', '.tsx', '.js', '.java']);
-    filesByRepo.set(repo, files);
-    filesScanned += files.length;
-
-    // Pass A: build this repo's topic-constant symbol table.
-    const consts = {};
-    for (const abs of files) {
-      let src;
-      try { src = fs.readFileSync(abs, 'utf8'); } catch { continue; }
-      TOPIC_CONST_RE.lastIndex = 0;
-      let cm;
-      while ((cm = TOPIC_CONST_RE.exec(src)) !== null) consts[cm[1]] = cm[2];
-    }
-    constsByRepo.set(repo, consts);
-  }
-
-  const resolve = (repo, expr) => {
-    const parsed = parseTopicExpr(expr);
-    if (!parsed) return null;
-    if (parsed.literal) return parsed.literal;
-    const propName = parsed.identifier.split('.').pop();
-    const consts = constsByRepo.get(repo) || {};
-    return consts[propName] ?? null;
-  };
-
-  for (const repo of repoDirs) {
-    for (const abs of filesByRepo.get(repo)) {
-      let src;
-      try { src = fs.readFileSync(abs, 'utf8'); } catch { continue; }
-      const lang = abs.endsWith('.java') ? 'java' : 'ts';
-      for (const { role, lang: patLang, kind, re } of KAFKA_PATTERNS) {
-        if (patLang !== lang) continue;
-        re.lastIndex = 0;
-        let m;
-        while ((m = re.exec(src)) !== null) {
-          const exprs = [];
-          if (kind === 'subscribe') {
-            // m[1]=array body, m[2]=literal, m[3]=identifier, else shorthand `{ topic }`
-            if (m[1] !== undefined) exprs.push(...splitArrayElements(m[1]));
-            else if (m[2] !== undefined) exprs.push(`'${m[2]}'`);
-            else if (m[3] !== undefined) exprs.push(m[3]);
-            else exprs.push('topic');
-          } else if (kind === 'javaListener') {
-            // m[1]=brace list "a","b", m[2]=single literal
-            if (m[1] !== undefined) exprs.push(...extractQuotedList(m[1]).map(t => `'${t}'`));
-            else if (m[2] !== undefined) exprs.push(`'${m[2]}'`);
-          } else {
-            // 'single': literal-or-identifier single-capture patterns
-            if (m[1] !== undefined) exprs.push(`'${m[1]}'`);
-            else if (m[2] !== undefined) exprs.push(m[2]);
-          }
-
-          const loc = rel(abs, CODE_DIR);
-          for (const expr of exprs) {
-            const topic = resolve(repo, expr);
-            if (topic) {
-              record(topic, role, repo, loc);
-            } else {
-              const parsed = parseTopicExpr(expr);
-              unresolved.push({
-                repo, file: loc, role,
-                expr: parsed?.identifier ?? expr,
-              });
-            }
-          }
-        }
-      }
-    }
-  }
-
-  console.log(`  Files scanned (ts/js/java):         ${filesScanned}`);
-  console.log(`  Distinct topics resolved to literal: ${byTopic.size}`);
-  console.log(`  Unresolved topic references:         ${unresolved.length}`);
-
-  const insMech = db.prepare(`
-    INSERT INTO mechanism_edges (from_repo, to_repo, type, mechanism, evidence, location)
-    VALUES (?, ?, 'queue', 'kafka', ?, ?)
-  `);
-
-  let matched = 0;
-  const byRepoPair = new Map();
-  const topicsWithBothSides = [];
-  for (const [topic, { producers, consumers }] of byTopic) {
-    if (producers.length === 0 || consumers.length === 0) continue;
-    topicsWithBothSides.push(topic);
-    for (const p of producers) {
-      for (const c of consumers) {
-        if (p.repo === c.repo) continue; // same-repo produce+consume isn't cross-repo
-        const evidence = `${p.repo} produces topic \`${topic}\` consumed by ${c.repo}`;
-        insMech.run(p.repo, c.repo, evidence, `${p.file} -> ${c.file}`);
-        matched++;
-        const pairKey = `${p.repo} -> ${c.repo}`;
-        byRepoPair.set(pairKey, (byRepoPair.get(pairKey) || 0) + 1);
-      }
-    }
-  }
-
-  console.log(`  Topics with producer(s) + consumer(s): ${topicsWithBothSides.length}`);
-  console.log(`  Cross-repo mechanism edges inserted:    ${matched}`);
-  if (byRepoPair.size > 0) {
-    console.log(`  By repo pair:`);
-    for (const [pair, n] of [...byRepoPair.entries()].sort((a, b) => b[1] - a[1])) {
-      console.log(`    ${pair.padEnd(45)} ${n}`);
-    }
-  }
-  if (matched === 0 && byTopic.size > 0) {
-    console.log(`  \u26a0 ${byTopic.size} topic name(s) detected but none had both a producer and a`);
-    console.log(`    consumer in two different repos \u2014 see topics with only one side below:`);
-    const onlyOneSide = [...byTopic.entries()]
-      .filter(([, v]) => v.producers.length === 0 || v.consumers.length === 0)
-      .slice(0, 5);
-    for (const [topic, v] of onlyOneSide) {
-      console.log(`    ${topic}: producers=[${v.producers.map(x => x.repo).join(',')}] consumers=[${v.consumers.map(x => x.repo).join(',')}]`);
-    }
-  }
-  if (unresolved.length > 0) {
-    console.log(`  \u26a0 ${unresolved.length} kafka call site(s) found whose topic expression could not be`);
-    console.log(`    resolved to a literal within the same repo (env-var-driven, external constant, etc.):`);
-    const byExpr = new Map();
-    for (const u of unresolved) {
-      const key = `${u.repo}::${u.role}::${u.expr}`;
-      if (!byExpr.has(key)) byExpr.set(key, u);
-    }
-    for (const u of [...byExpr.values()].slice(0, 8)) {
-      console.log(`    ${u.repo} (${u.role}): ${u.expr}  [${u.file}]`);
-    }
-  }
-  return {
-    matched,
-    topicsDetected: byTopic.size,
-    topicsCorrelated: topicsWithBothSides.length,
-    unresolved: unresolved.length,
-    unresolvedSample: unresolved.slice(0, 8).map(u => `${u.repo} (${u.role}): ${u.expr}`),
-  };
-}
-
-// ─── Coverage Scorecard (quantum-toolbox code-graph workflow 3.6) ───────────
-// repoCoverage / languageCoverage / crossRepoMechanismCoverage — computed here
-// (not in cg-extract.js) because crossRepoMechanismCoverage needs this file's
-// own mechanism-detection results.
-function computeCoverageScorecard(db, { httpResult, importResult, kafkaResult }) {
-  // repoCoverage: repos analyzed (code-graph REPOS, i.e. nodes.repo distinct) /
-  // repos tracked in specs/repos.json.
+function computeCoverageScorecard(db, { linkSummary, importResult }) {
+  // repoCoverage: repos in the graph / repos tracked in the registry.
   const trackedRepos = registry.entries;
   const analyzedRepos = db.prepare('SELECT DISTINCT repo FROM nodes').all().map(r => r.repo);
-  const repoCoveragePct = Math.round((analyzedRepos.length / trackedRepos.length) * 100);
   const repoGaps = trackedRepos
     .filter(r => !analyzedRepos.includes(r.name))
     .map(r => {
-      const repoDir = r.dir;
-      if (!fs.existsSync(repoDir)) {
-        return `${r.name} excluded \u2014 not cloned locally (access-blocked or not yet cloned); re-run after cloning`;
-      }
-      const srcCount = collectSourceFiles(repoDir, ['.ts', '.tsx', '.js', '.jsx', '.java', '.kt', '.swift', '.go']).length;
+      if (!fs.existsSync(r.dir)) return `${r.name} excluded — not cloned locally (access-blocked or not yet cloned); re-run after cloning`;
+      const srcCount = collectSourceFiles(r.dir, Object.values(LANGUAGE_EXTS).flat()).length;
       return srcCount > 0
-        ? `${r.name} excluded \u2014 not-yet-scanned: ${srcCount} extractable source file(s) present but the repo is absent from cg-extract.js REPOS`
-        : `${r.name} excluded \u2014 icon-only asset repo, no source code to extract (Phase 0.0.4)`;
+        ? `${r.name} excluded — ${srcCount} source file(s) present but none produced a function; see the language gaps`
+        : `${r.name} excluded — no source code to extract`;
     });
 
-  // languageCoverage: languages the graph contains / languages present in the cloned repos. A language counts as
-  // present when it has at least `languageGapThreshold` files (default 25), which keeps one-off tooling scripts out.
-  const LANGUAGE_EXTS = {
-    ts: ['.ts', '.tsx', '.js', '.jsx'], java: ['.java'], kotlin: ['.kt'], swift: ['.swift'], go: ['.go'],
-    ruby: ['.rb', '.rake'], objc: ['.m', '.mm'],
-    python: ['.py'], csharp: ['.cs'], php: ['.php'], dart: ['.dart'], rust: ['.rs'], scala: ['.scala'],
-  };
-  const SUPPORTED_LANGS = new Set(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc']);
+  // languageCoverage: languages the graph contains / languages present in the cloned repos. A language counts towards the figure
+  // from `languageGapThreshold` files on (default 25), which keeps one-off scripts out; smaller ones are still named.
   const threshold = cgConfig.config.languageGapThreshold ?? 25;
   const ignoredLangs = new Set(cgConfig.config.ignoreLanguages || []);
-  const countFiles = exts => { try { return collectSourceFiles(CODE_DIR, exts).length; } catch { return 0; } };
-
-  const extractedLangs = new Set(db.prepare('SELECT DISTINCT language l FROM repos WHERE language IS NOT NULL').all().map(r => r.l));
-  for (const [repo, langs] of Object.entries(cgConfig.config.extraLanguages || {})) {
-    if (analyzedRepos.includes(repo)) langs.forEach(l => extractedLangs.add(l));
-  }
-  const languageGaps = [];
-  let missingLangs = 0;
+  const extracted = new Map(db.prepare('SELECT name, language l FROM repos WHERE language IS NOT NULL').all().map(r => [r.name, new Set([r.l, ...((cgConfig.config.extraLanguages || {})[r.name] || [])].filter(l => SUPPORTED_LANGS.has(l)))]));
+  const extractedLangs = new Set([...extracted.values()].flatMap(x => [...x]));
+  const mainLang = new Map(registry.cloned().map(e => [e.name, e.language]));
+  const languageGaps = [], missing = new Set(), suggest = {};
   for (const [lang, exts] of Object.entries(LANGUAGE_EXTS)) {
-    if (extractedLangs.has(lang) || ignoredLangs.has(lang)) continue;
-    const n = countFiles(exts);
-    if (n < threshold) continue;
-    missingLangs++;
-    languageGaps.push(`${lang}: ${n} file(s) present but not extracted \u2014 ` + (SUPPORTED_LANGS.has(lang)
-      ? 'the engine supports it; add it to extraLanguages for the repos that contain it'
-      : 'the engine has no extractor for it'));
+    if (ignoredLangs.has(lang)) continue;
+    const where = registry.cloned().filter(e => !(extracted.get(e.name) || new Set()).has(lang)).map(e => [e.name, collectSourceFiles(e.dir, exts).length]).filter(([, n]) => n > 0);
+    const n = where.reduce((s, [, x]) => s + x, 0);
+    if (!n) continue;
+    const big = where.filter(([, x]) => x >= threshold);
+    // the language a repo is written in counts however small the repo is
+    if (!extractedLangs.has(lang) && (n >= threshold || where.some(([name]) => mainLang.get(name) === lang))) missing.add(lang);
+    const worth = where.filter(([, x]) => x >= 5);
+    if (SUPPORTED_LANGS.has(lang)) for (const [name] of worth) (suggest[name] = suggest[name] || []).push(lang);
+    const names = (big.length ? big : where).slice(0, 5).map(([name, x]) => `${name} ${x}`).join(', ');
+    languageGaps.push(`${lang}: ${n} file(s) present but not extracted (${names}) — ` + (SUPPORTED_LANGS.has(lang)
+      ? `the engine supports it${worth.length ? '; add it to extraLanguages for those repos' : '; fewer than 5 files in each repo'}`
+      : `the engine has no extractor for it${missing.has(lang) ? '' : `; under the ${threshold}-file threshold, not counted`}`));
   }
-  const languagesPresent = extractedLangs.size + missingLangs;
-  const languageCoveragePct = languagesPresent ? Math.round((extractedLangs.size / languagesPresent) * 100) : 100;
+  if (Object.keys(suggest).length) languageGaps.push(`to extract the languages above, add to code-graph.config.json: "extraLanguages": ${JSON.stringify(Object.fromEntries(Object.entries(suggest).map(([n, l]) => [n, [...new Set([...((cgConfig.config.extraLanguages || {})[n] || []), ...l])]])))}`);
   languageGaps.push(...cgConfig.config.knownGaps.languages);
 
-  // crossRepoMechanismCoverage: mechanisms the engine extracts into edges / mechanisms found in the cloned
-  // repos. Presence comes from static evidence (see lib/mechanisms.js), never from what this pass happens to implement.
-  const repoNames = trackedRepos.map(r => r.name);
-  const present = [];
-  if (importResult.rows > 0) present.push({ key: 'import', extracted: true, repos: [] });
-  const httpPresent = db.prepare('SELECT (SELECT COUNT(*) FROM http_calls) + (SELECT COUNT(*) FROM nodes WHERE route_path IS NOT NULL) n').get().n;
-  if (httpPresent > 0) present.push({ key: 'http', extracted: true, repos: [] });
-  present.push(...detectMechanismPresence(registry.dirOf, repoNames));
-
-  const mechanismGaps = [];
-  for (const m of present.filter(x => !x.extracted)) {
-    mechanismGaps.push(`${m.key}: evidence in ${m.repos.join(', ')}, but the engine has no correlation pass for it \u2014 detected, not extracted`);
+  // crossRepoMechanismCoverage: mechanisms that produced at least one link / mechanisms in use between services. Having code for
+  // a mechanism counts for nothing. A mechanism is in use when a repo sends something no outside host or the repo itself
+  // answers, or when only a dependency or an interface file shows it.
+  const names = { http: 'http', kafka: 'queue (kafka)', amqp: 'queue (amqp)', sqs: 'queue (sqs)', sns: 'queue (sns)', pubsub: 'queue (pubsub)', grpc: 'grpc', graphql: 'graphql' };
+  const mechanismGaps = [], linkedKeys = [], presentKeys = [];
+  let linkable = 0, linked = 0;
+  if (importResult.rows > 0) { presentKeys.push('import'); linkedKeys.push('import'); }
+  const evidence = new Map(detectMechanismPresence(registry.dirOf, trackedRepos.map(r => r.name)).map(m => [m.key, m.repos]));
+  for (const [key, label] of Object.entries(names)) {
+    const s = linkSummary[key], repos = evidence.get(key) || [];
+    if (!s) {
+      if (repos.length) { presentKeys.push(key); mechanismGaps.push(`${label}: evidence in ${repos.join(', ')}, but no producer, consumer, client or server was recognised — detected, not extracted`); }
+      continue;
+    }
+    const open = s.uses - s.sameRepo - s.external, made = s.linked + s.ambiguous;
+    linkable += open; linked += made;
+    if (open > 0) { presentKeys.push(key); if (made > 0) linkedKeys.push(key); }
+    if (s.noOffer) mechanismGaps.push(`${label}: ${s.noOffer} use(s) match nothing the cloned repos offer (the other side is not cloned, not recognised, or behind a rewritten path)`);
+    if (s.unreadable) mechanismGaps.push(`${label}: ${s.unreadable} use(s) with an address or name only known at runtime`);
+    if (s.ambiguous) mechanismGaps.push(`${label}: ${s.ambiguous} use(s) match several repos; stored as low-confidence links`);
+    if (!s.uses && s.offers) mechanismGaps.push(`${label}: ${s.offers} offered by ${s.repos.slice(0, 5).join(', ')}, but no cloned repo uses it`);
+    if (key === 'sns') mechanismGaps.push('queue (sns): who subscribes to a topic is set in infrastructure files, which the engine does not read');
   }
-  if (kafkaResult.matched === 0 && (kafkaResult.topicsDetected > 0 || kafkaResult.unresolved > 0)) {
-    mechanismGaps.push(
-      `queue (kafka): extraction pass implemented and run (${kafkaResult.topicsDetected} topic(s) ` +
-      `resolved to a literal, ${kafkaResult.unresolved} call site(s) left unresolved), but 0 ` +
-      `cross-repo mechanism edges found \u2014 topics are owned by a producer outside the cloned repo ` +
-      `set or resolved at runtime (not statically resolvable); counted as extracted since the ` +
-      `mechanism-type pass exists and ran`
-    );
-  }
-  mechanismGaps.push('db-shared and config: not detected by the engine (shared-database and env-var-points-at-another-repo evidence needs deploy manifests); excluded from the ratio');
+  mechanismGaps.push('db-shared: databases shared between services are not detected; excluded from the ratio');
   mechanismGaps.push(...cgConfig.config.knownGaps.mechanisms);
   mechanismGaps.push(
     'edge types: only call and http edges are stored; implements / extends / instantiates relations are used ' +
     'to resolve calls but are not stored as edges, and lambdas are node types arrow and closure'
   );
-  const mechanismsExtracted = present.filter(m => m.extracted).map(m => m.key);
-  const mechanismsPresent = present.length;
-  const crossRepoMechanismCoveragePct = mechanismsPresent ? Math.round((mechanismsExtracted.length / mechanismsPresent) * 100) : 100;
 
-  const callEdges = db.prepare("SELECT COUNT(*) n FROM edges WHERE type = 'call'").get().n;
-  const unresByReason = db.prepare('SELECT reason, COUNT(*) n FROM unresolved_calls GROUP BY reason ORDER BY n DESC').all();
-  const unresTotal = unresByReason.reduce((s, r) => s + r.n, 0);
-  const edgeResolutionGaps = unresTotal > 0 ? [
-    `edge resolution below 100%: ${callEdges.toLocaleString('en-US')} of ${(callEdges + unresTotal).toLocaleString('en-US')} call sites resolved ` +
-    `(${Math.round((callEdges / (callEdges + unresTotal)) * 100)}%); unresolved by reason: ` +
-    unresByReason.map(r => `${r.reason} ${Math.round((r.n / unresTotal) * 100)}%`).join(', ') +
-    ' \u2014 type-alias (receiver type not statically known) dominates, external-package calls leave the cloned repo set'
-  ] : [];
+  // Calls without a target, so a list of callers is a lower bound.
+  const stats = fs.existsSync(STATS_PATH) ? JSON.parse(fs.readFileSync(STATS_PATH, 'utf8')) : {};
+  const cc = stats.callCoverage && stats.callCoverage.overall;
+  const callGaps = cc && cc.unknown + cc.dynamic + cc.missingRepo > 0 ? [
+    `calls: ${(cc.unknown + cc.dynamic + cc.missingRepo).toLocaleString('en-US')} calls that may be to the repos' own code have no target ` +
+    `(${cc.unknown.toLocaleString('en-US')} on a receiver of unknown type, ${cc.dynamic.toLocaleString('en-US')} decided at runtime), so a list of callers is a lower bound; ` +
+    `${cc.library.toLocaleString('en-US')} library calls are not counted as gaps`] : [];
 
   return {
-    repoCoverage: `${analyzedRepos.length}/${trackedRepos.length} (${repoCoveragePct}%)`,
-    languageCoverage: `${extractedLangs.size}/${languagesPresent} (${languageCoveragePct}%)`,
-    crossRepoMechanismCoverage: `${mechanismsExtracted.length}/${mechanismsPresent} (${crossRepoMechanismCoveragePct}%)`,
-    gaps: [...repoGaps, ...languageGaps, ...edgeResolutionGaps, ...mechanismGaps],
-    mechanismSummary: {
-      http: { matched: httpResult.matched, ambiguous: httpResult.ambiguous },
-      import: { rows: importResult.rows },
-      kafka: kafkaResult,
-    },
+    repoCoverage: pct(analyzedRepos.length, trackedRepos.length),
+    languageCoverage: pct(extractedLangs.size, extractedLangs.size + missing.size),
+    ownCallCoverage: cc ? cc.ownCallCoverage : 'n/a',
+    crossRepoMechanismCoverage: pct(linkedKeys.length, presentKeys.length),
+    serviceLinkCoverage: pct(linked, linkable),
+    gaps: [...repoGaps, ...languageGaps, ...callGaps, ...mechanismGaps],
+    mechanismSummary: { ...linkSummary, import: { rows: importResult.rows } },
   };
 }
+
+const LANGUAGE_EXTS = {
+  ts: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'], java: ['.java'], kotlin: ['.kt'], swift: ['.swift'], go: ['.go'],
+  ruby: ['.rb', '.rake'], objc: ['.m', '.mm'], python: ['.py'],
+  csharp: ['.cs'], php: ['.php'], dart: ['.dart'], rust: ['.rs'], scala: ['.scala'], cpp: ['.cc', '.cpp', '.cxx'],
+};
+const SUPPORTED_LANGS = new Set(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc', 'python']);
 
 function main() {
   const db = new DatabaseSync(DB_PATH);
@@ -779,28 +393,35 @@ function main() {
     CREATE VIEW vw_cross_repo_dependencies AS
       SELECT * FROM cross_repo_dependencies ORDER BY file_count DESC;
 
-    CREATE TABLE IF NOT EXISTS mechanism_edges (
+    DROP VIEW IF EXISTS vw_cross_repo_mechanisms;
+    DROP TABLE IF EXISTS mechanism_edges;
+    CREATE TABLE mechanism_edges (
       id         INTEGER PRIMARY KEY AUTOINCREMENT,
       from_repo  TEXT NOT NULL,
       to_repo    TEXT NOT NULL,
-      type       TEXT NOT NULL,   -- import | http | grpc | queue | graphql | db-shared | openapi | config
+      type       TEXT NOT NULL,   -- http | queue | grpc | graphql
       mechanism  TEXT NOT NULL,   -- e.g. "kafka"
       evidence   TEXT,
-      location   TEXT
+      location   TEXT,            -- <repo>/<file>:<line> of the user -> of the one offering
+      from_node  TEXT,            -- functions on both sides, where known
+      to_node    TEXT,
+      resolution TEXT,            -- how the two sides were joined; confidence is its tier (cg-confidence.js)
+      confidence TEXT
     );
-    DROP VIEW IF EXISTS vw_cross_repo_mechanisms;
     CREATE VIEW vw_cross_repo_mechanisms AS
       SELECT from_repo, to_repo, type, mechanism, evidence, location FROM mechanism_edges
       UNION ALL
       SELECT from_repo, to_repo, 'http' AS type, 'http' AS mechanism, call_site AS evidence, NULL AS location
-        FROM edges WHERE type = 'http'
+        FROM edges WHERE type = 'http' AND is_cross_repo = 1
       ORDER BY from_repo;
   `);
 
-  const httpResult = runHttpCorrelation(db);
+  console.log('\n  Pass 1 — service links (HTTP, queues, gRPC, GraphQL)');
+  const linkSummary = linkMatcher.run(db, { repos: repoAliases(), serviceHosts: cgConfig.config.serviceHosts, log: m => console.log(m) });
+  const httpEdges = db.prepare("SELECT COUNT(*) n FROM edges WHERE type = 'http' AND is_cross_repo = 1").get().n;
+  const mechanismEdges = db.prepare('SELECT COUNT(*) n FROM mechanism_edges').get().n;
   const importResult = runImportCorrelation(db);
-  const kafkaResult = runKafkaCorrelation(db);
-  const coverage = computeCoverageScorecard(db, { httpResult, importResult, kafkaResult });
+  const coverage = computeCoverageScorecard(db, { linkSummary, importResult });
 
   // vw_cross_repo is created empty by cg-extract.js (before any cross-repo edge exists); refill it with the edges this pass added.
   db.exec(`
@@ -809,10 +430,12 @@ function main() {
       SELECT from_node, to_node, call_site, from_repo, to_repo FROM edges WHERE is_cross_repo = 1;
   `);
 
-  console.log(`\n  Coverage Scorecard (3.6)`);
+  console.log(`\n  Coverage scorecard`);
   console.log(`  repoCoverage:               ${coverage.repoCoverage}`);
   console.log(`  languageCoverage:           ${coverage.languageCoverage}`);
+  console.log(`  ownCallCoverage:            ${coverage.ownCallCoverage}`);
   console.log(`  crossRepoMechanismCoverage: ${coverage.crossRepoMechanismCoverage}`);
+  console.log(`  serviceLinkCoverage:        ${coverage.serviceLinkCoverage}`);
   for (const gap of coverage.gaps) console.log(`    gap: ${gap}`);
 
   // Merge into stats.json (written by cg-extract.js) so cg-reports.js and the
@@ -821,10 +444,10 @@ function main() {
     const stats = JSON.parse(fs.readFileSync(STATS_PATH, 'utf8'));
     stats.crossRepoDependencies = importResult.rows;
     stats.cross = db.prepare('SELECT COUNT(*) n FROM edges WHERE is_cross_repo = 1').get().n;
-    stats.httpEdges = httpResult.matched;
+    stats.httpEdges = httpEdges;
     // stats.edges counts call edges only; the edges table also holds the HTTP edges added above.
     stats.edgesTotal = db.prepare('SELECT COUNT(*) n FROM edges').get().n;
-    stats.mechanismEdges = kafkaResult.matched;
+    stats.mechanismEdges = mechanismEdges;
     stats.coverageScorecard = coverage;
     fs.writeFileSync(STATS_PATH, JSON.stringify(stats, null, 2));
     console.log(`\n  ✓ Merged coverage scorecard into ${path.relative(ROOT, STATS_PATH)}`);
@@ -841,6 +464,7 @@ function main() {
         repoCoverage: coverage.repoCoverage,
         languageCoverage: coverage.languageCoverage,
         crossRepoMechanismCoverage: coverage.crossRepoMechanismCoverage,
+        serviceLinkCoverage: coverage.serviceLinkCoverage,
         gaps: coverage.gaps,
       });
       if (fs.existsSync(STATS_PATH)) {
@@ -873,7 +497,7 @@ function main() {
   }
 
   console.log(`\n  ─────────────────────────────────────────────`);
-  console.log(`  Total: ${httpResult.matched} HTTP-correlated call edges, ${importResult.rows} import-dependency rows, ${kafkaResult.matched} Kafka mechanism edges`);
+  console.log(`  Total: ${httpEdges} HTTP edges, ${mechanismEdges} other service links, ${importResult.rows} package-dependency rows`);
   console.log('');
 }
 

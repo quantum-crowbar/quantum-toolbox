@@ -14,8 +14,8 @@ const { DatabaseSync } = require('node:sqlite');
 const cgConfig = require('./lib/config');
 const { engineHash } = require('./lib/engine-hash');
 const { repoState, stateKey } = require('./lib/git');
+const { SCHEMA_VERSION } = require('./lib/common');
 
-const SCHEMA_VERSION = '1';
 const argv = process.argv.slice(2);
 const flag = name => argv.includes(name);
 for (const a of argv) {

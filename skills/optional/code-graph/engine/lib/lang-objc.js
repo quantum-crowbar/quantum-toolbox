@@ -2,6 +2,7 @@
 // Objective-C extraction (tree-sitter-objc): methods per @implementation, C functions, message sends.
 const fs = require('node:fs');
 const { dirOf } = require('./registry');
+const links = require('./links');
 const { Parser, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_TYPE_ALIAS } = require('./common');
 
 const EXTS = ['.m', '.mm'];
@@ -117,7 +118,7 @@ function processObjcRepo(repoName, db, ins) {
         byClassMember.get(d.qualifiedName).push(d.id);
       }
     }
-    perFile.push({ fp, decls });
+    perFile.push({ fp, root: tree.rootNode, decls });
   }
   process.stdout.write(` \u2192 ${String(nodeCount).padStart(6)} nodes`);
 
@@ -169,6 +170,7 @@ function processObjcRepo(repoName, db, ins) {
       })(d.node);
     }
   }
+  links.scan({ lang: 'objc', repoName, db, ins, files: perFile });
   process.stdout.write(` \u2192 ${String(edgeCount).padStart(6)} edges\n`);
   return { nodeCount, edgeCount };
 }

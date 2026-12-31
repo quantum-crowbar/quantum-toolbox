@@ -1038,8 +1038,9 @@ complete extraction apart from one that quietly covers less than it could.
 ```
 repoCoverage              = repos analyzed (Phase 0.0.4 confirmed set) / repos tracked in specs/repos.json
 languageCoverage          = languages extracted at tier 1 or 2 (0.1)   / languages present across cloned repos
-crossRepoMechanismCoverage = mechanisms extracted into edges (2.6.2)   / mechanisms detected as present (2.6.1)
-edgeResolutionCoverage     = edges resolved (2.1)                      / (edges resolved (2.1) + unresolved_calls (2.1.1))
+crossRepoMechanismCoverage = mechanisms with at least one link (2.6.2) / mechanisms in use between services (2.6.1)
+serviceLinkCoverage        = calls and messages linked to a repo       / all calls and messages, without outside hosts and the repo itself
+edgeResolutionCoverage     = calls to own code that were linked (2.1)  / all calls to own code (library calls are left out)
 ```
 
 `edgeResolutionCoverage` **must** be reported both blended and per-language — a single blended

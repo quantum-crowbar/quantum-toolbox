@@ -89,10 +89,25 @@ GUI tools:
 | `id` | INTEGER PK | Auto-increment |
 | `from_repo` | TEXT | Repo where the connection originates |
 | `to_repo` | TEXT | Repo the connection points at |
-| `type` | TEXT | `import` \| `http` \| `grpc` \| `queue` \| `graphql` \| `db-shared` \| `openapi` \| `config` |
+| `type` | TEXT | `http` \| `grpc` \| `queue` \| `graphql` |
 | `mechanism` | TEXT | Specific protocol/tool, e.g. `kafka`, `openapi`, `grpc` |
 | `evidence` | TEXT | Human-readable description of what was found |
-| `location` | TEXT | `file:line` where the evidence was found |
+| `location` | TEXT | `repo/file:line` of the sender `->` of the receiver |
+| `from_node`, `to_node` | TEXT | Functions on both sides, where known |
+| `resolution`, `confidence` | TEXT | How the two sides were joined, and its tier (`high` \| `medium` \| `low`) |
+
+HTTP links between two known functions are rows in `edges` with `type = 'http'`. Package dependencies are in `cross_repo_dependencies`.
+
+### `offers_uses` — what each repo offers to and uses from other services
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `repo`, `node_id`, `location` | TEXT | Where it is in the code |
+| `role` | TEXT | `offer` (route, consumer, server) \| `use` (call, producer, client) \| `bind` (queue to exchange) \| `define` (`.proto` service) |
+| `kind`, `mechanism` | TEXT | `http`, `queue`, `grpc`, `graphql`; the mechanism names the product, such as `kafka` |
+| `method`, `name`, `host` | TEXT | Verb, path or topic or service, and host. `*` stands for text only known at runtime; an empty `name` could not be read at all |
+| `hints` | TEXT | JSON list of the names met while reading the address, such as `ORDERS_URL` |
+| `status` | TEXT | For a use: `linked` \| `ambiguous` \| `same-repo` \| `external` \| `no-offer` \| `unreadable`. For an offer: `used` \| `unused` |
 
 ### `unresolved_calls` — calls that could not be resolved to a node
 
@@ -423,6 +438,23 @@ SELECT e.from_node, e.to_node, e.type, e.mechanism, e.call_site, e.is_async
 FROM view_cross_repo_edges e
 WHERE e.from_repo = 'api-service' AND e.to_repo = 'core-lib'
 ORDER BY e.call_site;
+```
+
+### Calls and messages that found no receiver
+
+```sql
+SELECT repo, mechanism, method, host, name, hints, status, location
+FROM offers_uses
+WHERE role = 'use' AND status IN ('no-offer', 'unreadable')
+ORDER BY repo, mechanism;
+```
+
+### Who is affected when this route or topic changes
+
+```sql
+SELECT u.repo, u.location, u.method, u.name, u.status
+FROM offers_uses u
+WHERE u.role = 'use' AND u.name LIKE '%{path or topic}%';
 ```
 
 ### Cross-repo mechanisms by type (imports, HTTP, gRPC, queues, GraphQL, shared DB, OpenAPI, config)

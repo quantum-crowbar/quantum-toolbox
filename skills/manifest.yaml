@@ -137,6 +137,17 @@ skills:
     version: "1.0"
     status: complete
 
+  - name: doc-check
+    tier: optional
+    path: optional/doc-check/
+    description: Check facts from documents against the code, flag facts and documents for accuracy, list documents for review
+    dependencies: []
+    invocations:
+      - "Check documents against code"
+      - "List documents for review"
+    version: "1.0"
+    status: complete
+
   - name: update-logs
     tier: optional
     path: optional/update-logs/

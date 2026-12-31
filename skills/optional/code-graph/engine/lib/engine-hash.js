@@ -12,18 +12,20 @@ const registry = require('./registry');
 const ENGINE_DIR = path.resolve(__dirname, '..');
 const LIB = __dirname;
 
-const SHARED_FILES = [path.join(ENGINE_DIR, 'cg-extract.js'), path.join(ENGINE_DIR, 'cg-confidence.js'), path.join(LIB, 'common.js'), path.join(LIB, 'registry.js')];
+const SHARED_FILES = [path.join(ENGINE_DIR, 'cg-extract.js'), path.join(ENGINE_DIR, 'cg-confidence.js'), path.join(LIB, 'common.js'), path.join(LIB, 'registry.js'),
+  ...fs.readdirSync(path.join(LIB, 'links')).filter(f => f !== 'match.js').map(f => path.join(LIB, 'links', f))];
 const TYPING = path.join(LIB, 'typing.js');
 const NATIVE = path.join(LIB, 'native.js');
 // Files that only matter to repos extracted with that language.
 const LANG_FILES = {
-  ts: [path.join(LIB, 'lang-ts.js'), TYPING],
+  ts: [path.join(LIB, 'lang-ts.js'), path.join(LIB, 'ts-modules.js'), TYPING],
   java: [path.join(LIB, 'lang-java.js'), TYPING],
   kotlin: [path.join(LIB, 'lang-kotlin.js'), NATIVE, TYPING],
   swift: [path.join(LIB, 'lang-swift.js'), NATIVE, TYPING],
   go: [path.join(LIB, 'lang-go.js')],
   ruby: [path.join(LIB, 'lang-ruby.js')],
   objc: [path.join(LIB, 'lang-objc.js')],
+  python: [path.join(LIB, 'lang-python.js')],
 };
 
 function extractionConfig() {
