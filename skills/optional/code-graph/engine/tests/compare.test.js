@@ -26,8 +26,8 @@ test('the comparison names lost and new call edges, link shares, and works on a 
     assert.equal(r.status, 0, r.stderr);
     const page = fs.readFileSync(path.join(m.root, 'code_graph', 'comparison.md'), 'utf8');
     const part = t => page.slice(page.indexOf(`## ${t}`)).split('\n## ')[0];
-    assert.match(part('Call edges that are gone'), /2 of 2[\s\S]*x\.ts one -> a\/x\.ts two/);
-    assert.match(part('Call edges that are new'), /x\.ts two -> a\/x\.ts one/);
+    assert.match(part('Call edges that are gone'), /2 of 2[\s\S]*a\/x\.ts:2 -> a\/x\.ts two/);
+    assert.match(part('Call edges that are new'), /a\/x\.ts:3 -> a\/x\.ts one/);
     assert.match(part('Calls and messages'), /\| http \| 2 \| 50% \| 1 \(50%\) \| 0 \| 1 \| 0 \| 0 \|/);
     assert.match(part('Address not readable'), /\| a \| http \| GONE_URL \| 1 \| x\.ts:5 \|/);
     assert.match(part('Repos with code but nothing'), /`lib`/);

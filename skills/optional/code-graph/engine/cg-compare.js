@@ -5,8 +5,8 @@
  *
  *   node cg-compare.js [--old path/to/old.sqlite] [--out code_graph/comparison.md]
  *
- * Reads only. The old graph may come from any earlier engine version: only counts and call edges are compared, by file and
- * function name. The page names repos, files and routes, so treat it like the code itself.
+ * Reads only. The old graph may come from any earlier engine version: only counts and call edges are compared. An edge is
+ * the same when the same line calls the same function, so both graphs should be built from the same commits. The page names repos, files and routes, so treat it like the code itself.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,7 +24,7 @@ const has = (db, t) => !!db.prepare('SELECT 1 FROM sqlite_master WHERE name = ?'
 const one = (db, sql) => Object.values(db.prepare(sql).get())[0];
 const num = n => (n === null || n === undefined ? '—' : Number(n).toLocaleString('en-US'));
 const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : '—');
-const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${head.map((_, i) => (i ? '---:' : '---')).join('|')}|`, ...rows.map(r => `| ${r.map(c => String(c).replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ')} |`)];
+const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${head.map((_, i) => (rows.every(r => /^[—\d]/.test(String(r[i]))) ? '---:' : '---')).join('|')}|`, ...rows.map(r => `| ${r.map(c => String(c).replace(/\|/g, '\\|').replace(/\n/g, ' ')).join(' | ')} |`)];
 
 function counts(db) {
   return {
@@ -38,7 +38,8 @@ function counts(db) {
   };
 }
 
-const EDGES = `SELECT DISTINCT f.repo || '/' || f.file_path || ' ' || f.name a, t.repo || '/' || t.file_path || ' ' || t.name b, e.resolution r
+// The calling function is left out of the key: a call inside a nested function may have moved to that function.
+const EDGES = `SELECT DISTINCT f.repo || '/' || e.call_site a, t.repo || '/' || t.file_path || ' ' || t.name b, e.resolution r
   FROM edges e JOIN nodes f ON f.id = e.from_node JOIN nodes t ON t.id = e.to_node WHERE e.type = 'call'`;
 const edgeMap = db => new Map(db.prepare(EDGES).all().map(e => [`${e.a} -> ${e.b}`, e.r]));
 // Evenly spread over the list, so that one large repo does not fill the sample

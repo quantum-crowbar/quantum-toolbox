@@ -772,6 +772,26 @@ function processTsRepo(repoName, db, ins) {
     const r = fromBinding(lookup(data, type, at), data, 0);
     return r && r.cls ? r.abs : null;
   }
+  // What a function without a declared return type gives back: `const Api = () => ({ load() {} }); export default Api();`
+  const returnedBy = new Map();
+  function returned(id, depth) {
+    if (returnedBy.has(id)) return returnedBy.get(id);
+    returnedBy.set(id, null);   // ends recursion
+    const d = declById.get(id), data = perFile.get(d.abs), fn = d.node.childForFieldName('value') || d.node, body = fn.childForFieldName('body');
+    if (!body) return null;
+    const values = [];
+    if (body.type !== 'statement_block') values.push(body);
+    else (function walk(n) {
+      for (const c of n.namedChildren) {
+        if (c.type === 'return_statement') { if (c.namedChild(0)) values.push(c.namedChild(0)); } else if (!/function|class|method/.test(c.type)) walk(c);
+      }
+    })(body);
+    const found = values.length <= 3 ? values.map(v => resolveValue(v, data, depth + 1)).filter(v => v && (v.obj || v.instance)) : [];
+    const same = found.length > 0 && found.every(v => (v.obj ? v.obj.id === (found[0].obj || {}).id : v.instance === found[0].instance));
+    const out = same ? found[0] : null;
+    returnedBy.set(id, out);
+    return out;
+  }
   function resolveValue(n, data, depth = 0) {
     if (!n || depth > 8) return null;
     const own = data.declByNode.get(n.id);
@@ -799,7 +819,8 @@ function processTsRepo(repoName, db, ins) {
         const f = resolveValue(n.childForFieldName('function'), data, depth + 1);
         if (f && f.external) return f;
         const rt = f && f.id ? returnTypeOf.get(f.id) : null;
-        return rt && tsTc.types.has(rt) ? { instance: rt, abs: classFile(rt, perFile.get(f.abs), 0) } : null;
+        if (rt && tsTc.types.has(rt)) return { instance: rt, abs: classFile(rt, perFile.get(f.abs), 0) };
+        return f && f.id ? returned(f.id, depth) : null;
       }
       case 'string': case 'template_string': case 'array': case 'regex': case 'number': return { external: true };
       default: return null;

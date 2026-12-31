@@ -85,6 +85,7 @@ The skill ships a runnable engine (`engine/`) so every project extracts with the
 | `... engine/cg-cross-repo.js` | Links between services (HTTP, Kafka, AMQP, SQS, Pub/Sub, gRPC, GraphQL), package and Maven dependencies, coverage scorecard |
 | `... engine/cg-reports.js` | View 09 and the reports |
 | `... engine/cg-precision-sample.js draw \| score` | Stratified, seeded precision sample of call edges and service links |
+| `... engine/cg-compare.js --old <old.sqlite>` | Compares an older graph with the current one; writes `code_graph/comparison.md` |
 | `... engine/cg-doc-check.js pending \| check \| review \| sample \| score` | Facts from documents checked against the code (used by the `doc-check` skill) |
 
 Languages: TypeScript/JavaScript, Java, Kotlin, Swift, Objective-C, Go, Ruby, Python, all through tree-sitter. Edges carry a `resolution` label and a confidence tier; a repo's `commit_sha` and the engine hash decide what a refresh re-extracts (the hash covers the extractor sources and the extraction-affecting config, not reports).

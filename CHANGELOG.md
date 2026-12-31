@@ -16,12 +16,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Planned as 3.5.0. Tested on public systems, not yet on a real metarepo: see [the test plan](specs/3.5-metarepo-test-plan.md).
+
 ### Added
 
+- **Links between services for HTTP, Kafka, AMQP, SQS, Pub/Sub, gRPC and GraphQL.** Every place that offers something (a route, a consumer, a gRPC server) or uses something (a client call, a producer) goes into one table, `offers_uses`, with the address as read from code, defaults, `.env` and config files. The two sides are then joined, with a confidence label that says how. An address that cannot be read is listed as unreadable instead of being guessed or dropped.
+- **Python** functions, calls, routes and service links. Needs `tree-sitter-python` at exactly 0.23.4 in the metarepo.
+- `cg-compare.js` (`npm run cg:compare`) compares an older graph with the current one and writes `code_graph/comparison.md`: counts, lost and new call edges, addresses that could not be read.
+- `cg-precision-sample.js` also draws links between services and scores them apart from calls.
+- Config `serviceHosts` maps a host name to a repo whose name differs. The scorecard names repos that hold files of a language that was not scanned, with the `extraLanguages` line to add.
+
 - **`doc-check` skill: facts from documents are checked against the code.** An agent takes facts out of mirrored pages, READMEs and specs; `cg-doc-check.js` (in the code-graph engine, no model involved) gives each one a verdict at the repository's `HEAD` and writes the lists of documents to fix, to rewrite or archive, and that could not be checked. Absence counts as a contradiction only when the search is complete. Reviewer answers are kept across runs and record whether a person or an AI gave them.
-- Manifest schema: `lastAnalysis.docs[*].codeCheck` holds the document's status. Config: `docCheck.documents` and `paths.docCheck`.
+- Manifest schema: `serviceLinkCoverage`, and `lastAnalysis.docs[*].codeCheck` for the document's status. Config: `docCheck.documents` and `paths.docCheck`.
 
 ### Changed
+
+- **The graph has a new schema version (2).** The first `/graph-refresh` after the update is a full run.
+- **"Own calls linked" replaces the resolve rate.** The old figure counted calls to libraries and links made by name alone, so the two cannot be compared. The scorecard now shows it per language and lists what the engine does not cover.
+- JavaScript and TypeScript calls are resolved through imports, `require`, re-exports, path aliases, workspace packages, scopes and object members. Compared with the TypeScript compiler, 99% and 94% of own calls are linked on two codebases (79% and 85% before). Code outside any function now calls from a `module` node.
+- Memory is released between repos, and large Java repositories no longer stall the scan.
 
 - `architecture-synthesis` ranks code above spec values for anything code can show; before, an explicit spec value won.
 - `/update` runs the document check when `doc-check` is enabled, and the arch-analysis documentation audit reads its results.

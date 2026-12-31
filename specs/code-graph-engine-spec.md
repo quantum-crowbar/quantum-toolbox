@@ -42,6 +42,7 @@ skills/optional/code-graph/engine/
 ├── cg-reports.js             # markdown views and reports from the DB
 ├── cg-refresh.js             # incremental driver (stale repos only)
 ├── cg-precision-sample.js    # draw / score precision samples
+├── cg-compare.js             # compare an older graph with the current one
 ├── cg-confidence.js          # resolution label -> confidence tier
 ├── cg-doc-check.js           # facts from documents checked against the code (see Document check)
 ├── lib/

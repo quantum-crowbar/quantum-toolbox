@@ -49,6 +49,17 @@ function unused() {}
 export function start(bus: any) { bus.on('done', onDone); }
 start(null);
 `,
+  // a module made by a function, returned as an object
+  'src/gateway.ts': `const Gateway = () => ({
+  fetchCart(id: string) { return id; },
+});
+export function make() { const api = { ping() {} }; return api; }
+export default Gateway();
+`,
+  'src/page.ts': `import Cart from './gateway';
+import { make } from './gateway';
+export function page() { Cart.fetchCart('1'); make().ping(); Cart.missing(); }
+`,
 };
 
 let m, edges, dead, stats;
@@ -80,6 +91,12 @@ test('path aliases, barrels, default exports and workspace packages resolve', ()
   assert.equal(link('useAll', 'square').length, 1);
   assert.equal(link('useAll', 'hammer', 'packages/tools/src/index.ts').length, 1);
   assert.equal(link('useAll', 'Box.size')[0].how, 'receiver-type');
+});
+
+test('members of an object that a function returns resolve', () => {
+  assert.equal(link('page', 'fetchCart', 'src/gateway.ts').length + link('page', 'Gateway.fetchCart', 'src/gateway.ts').length, 1);
+  assert.deepEqual([...new Set(edges.filter(e => e.f === 'page').map(e => e.how))], ['import']);
+  assert.equal(edges.filter(e => e.f === 'page').length, 3);
 });
 
 test('a class without a constructor still has a target for new and super', () => {
