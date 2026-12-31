@@ -30,6 +30,8 @@ function createDirectory(repos, serviceHosts) {
       if (low.includes('*')) return null;
       return one(exact.get(low)) || one(exact.get(label)) || one(loose.get(singular(core(label))));
     },
+    // A hint that is a service's address (ORDERS_URL, billingBaseUrl), not just a word that resembles its name
+    address(list) { return this.hints(list.filter(h => words(h).some(w => /^(url|uri|host|hostname|addr|address|endpoint|baseurl)$/.test(w)) || /(url|uri|host|addr)$/i.test(h))); },
     hints(list) {
       for (const h of list) for (const part of h.split('.').reverse()) { const k = singular(core(part)); if (k.length > 2) { const r = one(loose.get(k)); if (r) return r; } }
       return null;
@@ -69,8 +71,15 @@ function pathMatch(use, offer, allowPrefix) {
   return a && { ...a, open: true };
 }
 
-function matchHttp(u, offers, dir) {
-  if (!u.name) return { status: u.host && !dir.host(u.host) && isPublicHost(u.host) ? 'external' : 'unreadable' };
+function matchHttp(u, offers, dir, byRepo) {
+  if (!u.name) {
+    // The whole address comes from a setting. When the setting's name points at one service, the call is linked to the
+    // service, and to a route only when that service has a single one for the method.
+    const repo = dir.address(u.hints), served = (repo && byRepo.get(repo)) || [];
+    if (!served.length || repo === u.repo) return { status: 'unreadable' };
+    const fits = served.filter(o => o.method === u.method || o.method === 'ALL');
+    return { status: 'linked', hits: [fits.length === 1 ? fits[0] : { repo, method: u.method, name: null, hints: u.hints, location: '', node_id: null, mechanism: 'http' }], how: 'http-config-name' };
+  }
   const segs = segments(u.name);
   const named = dir.host(u.host), hinted = named || u.host ? null : dir.hints(u.hints);
   const target = named || hinted;
@@ -167,6 +176,8 @@ function run(db, { repos, serviceHosts = {}, log = () => {} }) {
   const of = (role, kind) => all.filter(r => r.role === role && r.kind === kind);
   const routes = of('offer', 'http').filter(r => r.name).map(r => ({ ...r, segs: segments(r.name) }));
   const code = routes.filter(r => r.source !== 'openapi'), documented = routes.filter(r => r.source === 'openapi');
+  const byRepo = new Map();
+  for (const r of routes) { if (!byRepo.has(r.repo)) byRepo.set(r.repo, []); byRepo.get(r.repo).push(r); }
   const byLast = indexRoutes(code), docByLast = indexRoutes(documented);
 
   const insEdge = db.prepare(`INSERT INTO edges (from_node, to_node, type, call_site, from_repo, to_repo, is_cross_repo, is_async, resolution) VALUES (?, ?, 'http', ?, ?, ?, ?, 0, ?)`);
@@ -185,8 +196,8 @@ function run(db, { repos, serviceHosts = {}, log = () => {} }) {
     let r;
     if (u.kind === 'http') {
       const target = u.name ? segments(u.name) : [];
-      r = matchHttp(u, byLast(target), dir);
-      if (r.status === 'no-offer' && documented.length) { const d = matchHttp(u, docByLast(target), dir); if (d.hits && d.status === 'linked') r = { ...d, how: 'openapi' }; }
+      r = matchHttp(u, byLast(target), dir, byRepo);
+      if (r.status === 'no-offer' && documented.length) { const d = matchHttp(u, docByLast(target), dir, byRepo); if (d.hits && d.status === 'linked') r = { ...d, how: 'openapi' }; }
     } else if (u.kind === 'queue') r = matchQueue(u, queueOffers, binds);
     else if (u.kind === 'grpc') r = matchNamed(u, grpcOffers, protoPkgs.has(u.name) && protoPkgs.get(u.name).size === 1 ? 'grpc-proto' : null, 'grpc-name', 'grpc-ambiguous');
     else r = matchNamed(u, gqlOffers, null, 'graphql-field', 'graphql-ambiguous');
@@ -195,7 +206,7 @@ function run(db, { repos, serviceHosts = {}, log = () => {} }) {
       used.add(o.id);
       const what = `${u.method ? `${u.method} ` : ''}${o.name || `(${o.hints.join(', ')})`}`;
       if (u.kind === 'http' && u.node_id && o.node_id) {
-        const site = `${u.location} ${u.method} ${u.host ? `//${u.host}` : ''}${u.name} -> ${o.method} ${o.name}`;
+        const site = `${u.location} ${u.method} ${u.host ? `//${u.host}` : ''}${u.name || `(${u.hints.join(', ')})`} -> ${o.method} ${o.name}`;
         insEdge.run(u.node_id, o.node_id, site.slice(0, 200), u.repo, o.repo, u.repo === o.repo ? 0 : 1, r.how);
         if (u.repo !== o.repo) count('http', r.how);
       } else if (u.repo !== o.repo) {
@@ -203,7 +214,7 @@ function run(db, { repos, serviceHosts = {}, log = () => {} }) {
         if (seen.has(key)) continue;
         seen.add(key);
         const verb = { http: 'calls', queue: 'sends to', grpc: 'calls', graphql: 'queries' }[u.kind];
-        insMech.run(u.repo, o.repo, u.kind, u.kind === 'http' ? o.mechanism : u.mechanism, `${u.repo} ${verb} \`${what}\` ${u.kind === 'queue' ? 'consumed' : 'offered'} by ${o.repo}`, `${u.repo}/${u.location} -> ${o.repo}/${o.location}`,
+        insMech.run(u.repo, o.repo, u.kind, u.kind === 'http' ? o.mechanism : u.mechanism, `${u.repo} ${verb} \`${what}\` ${u.kind === 'queue' ? 'consumed' : 'offered'} by ${o.repo}`, `${u.repo}/${u.location} -> ${o.repo}${o.location ? `/${o.location}` : ''}`,
           u.node_id, o.node_id, r.how, tierOf(r.how));
         count(u.kind === 'http' ? 'http' : u.mechanism, r.how);
       }

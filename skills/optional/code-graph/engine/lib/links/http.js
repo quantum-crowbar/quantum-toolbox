@@ -204,8 +204,21 @@ function routeCalls(cx, routers) {
       }
     }
     if (file.lang === 'python') pythonRoutes(cx, routers, file);
+    if (file.lang === 'ts') fileRoutes(cx, file);
   }
   djangoRoutes(cx);
+}
+
+// Next.js: the address is the file's place. pages/api/x/[id].ts exports one handler, app/x/route.ts one function per method.
+function fileRoutes(cx, file) {
+  const m = /(?:^|\/)(?:pages\/(api(?:\/.+)?)|app\/(?:(.+)\/)?route)\.[jt]sx?$/.exec(file.fp);
+  if (!m || !cx.hasDependency(/"next"\s*:/)) return;
+  const name = `/${(m[1] || m[2] || '').replace(/\/?index$/, '').split('/').filter(s => s && !/^[(@]/.test(s)).map(s => s.replace(/^\[+(?:\.\.\.)?(\w+)\]+$/, ':$1')).join('/')}`;
+  const offer = (method, owner) => cx.offer(file, { at: owner ? owner.start : 0, line: owner ? owner.node.startPosition.row + 1 : 1, node: file.root }, { kind: 'http', mechanism: 'http', method, name, owner });
+  if (m[1]) {
+    const main = /export\s+default\s+(?:async\s+)?(?:function\s+)?(?:\w+\()*(\w+)/.exec(file.root.text);
+    offer('ALL', (main && file.fns.find(f => f.name === main[1])) || null);
+  } else for (const f of file.fns) if (/^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)$/.test(f.name || '')) offer(f.name, f);
 }
 
 function pythonRoutes(cx, routers, file) {

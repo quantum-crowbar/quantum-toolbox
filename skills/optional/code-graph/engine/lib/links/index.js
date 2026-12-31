@@ -41,7 +41,7 @@ function splitUrl(text) {
   let t = text.trim().replace(/^url:/, '');
   const m = /^(?:[a-z][a-z0-9+.-]*:|\*:?)?\/\/([^/?#]*)(.*)$/i.exec(t);
   let host = null;
-  if (m) { host = m[1].replace(/^[^@]*@/, '').replace(/:(\d+|\*)$/, ''); t = m[2] || '/'; if (/^\*?$/.test(host)) host = null; }
+  if (m) { host = m[1].replace(/^[^@]*@/, '').replace(/:(\d+|\*)$/, ''); t = m[2] || '/'; if (/^\*?$/.test(host)) { host = null; if (!m[2]) t = '*'; } }
   t = t.replace(/[?#].*$/, '');
   if (t.startsWith('*') && t[1] && t[1] !== '/') t = `*/${t.slice(1)}`;
   if (!t.startsWith('/') && !t.startsWith('*')) t = `/${t}`;
@@ -98,7 +98,8 @@ function scan({ lang, repoName, db, ins, files, resolveModule }) {
   const unmark = db.prepare('UPDATE nodes SET is_entry_point = 0, route_method = NULL, route_path = NULL WHERE id = ?');
   const markEntry = db.prepare('UPDATE nodes SET is_entry_point = 1 WHERE id = ?');
   const routed = new Set();
-  function store(role, file, at, r, direct) {
+  function store(role, file, at, r) {
+    if (r.kind === 'grpc' && /^health$/i.test(r.name || '')) return; // the standard health check says nothing about services
     let node = r.owner && file ? declAt(file, (r.owner.start !== undefined ? r.owner.start : r.owner.node.startIndex)) : null;
     if (!node && r.handler && file) node = functionFor(file, r.handler, at && at.at);
     const own = !!node;
@@ -131,7 +132,7 @@ function scan({ lang, repoName, db, ins, files, resolveModule }) {
     use: (file, at, r) => {
       if (r.kind !== 'http') return store('use', file, at, r);
       const u = splitUrl(r.target.text);
-      return store('use', file, at, { ...r, name: u.readable ? u.name : (u.host ? u.name : null), host: u.host, hints: r.target.hints });
+      return store('use', file, at, { ...r, name: u.readable || u.host || u.name === '/' ? u.name : null, host: u.host, hints: r.target.hints });
     },
     spec: () => {},
   };

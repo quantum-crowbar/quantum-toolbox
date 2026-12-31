@@ -298,8 +298,9 @@ function computeCoverageScorecard(db, { linkSummary, importResult }) {
   // from `languageGapThreshold` files on (default 25), which keeps one-off scripts out; smaller ones are still named.
   const threshold = cgConfig.config.languageGapThreshold ?? 25;
   const ignoredLangs = new Set(cgConfig.config.ignoreLanguages || []);
-  const extracted = new Map(db.prepare('SELECT name, language l FROM repos WHERE language IS NOT NULL').all().map(r => [r.name, new Set([r.l, ...((cgConfig.config.extraLanguages || {})[r.name] || [])])]));
+  const extracted = new Map(db.prepare('SELECT name, language l FROM repos WHERE language IS NOT NULL').all().map(r => [r.name, new Set([r.l, ...((cgConfig.config.extraLanguages || {})[r.name] || [])].filter(l => SUPPORTED_LANGS.has(l)))]));
   const extractedLangs = new Set([...extracted.values()].flatMap(x => [...x]));
+  const mainLang = new Map(registry.cloned().map(e => [e.name, e.language]));
   const languageGaps = [], missing = new Set(), suggest = {};
   for (const [lang, exts] of Object.entries(LANGUAGE_EXTS)) {
     if (ignoredLangs.has(lang)) continue;
@@ -307,12 +308,14 @@ function computeCoverageScorecard(db, { linkSummary, importResult }) {
     const n = where.reduce((s, [, x]) => s + x, 0);
     if (!n) continue;
     const big = where.filter(([, x]) => x >= threshold);
-    if (!extractedLangs.has(lang) && n >= threshold) missing.add(lang);
-    if (SUPPORTED_LANGS.has(lang)) for (const [name] of big) (suggest[name] = suggest[name] || []).push(lang);
+    // the language a repo is written in counts however small the repo is
+    if (!extractedLangs.has(lang) && (n >= threshold || where.some(([name]) => mainLang.get(name) === lang))) missing.add(lang);
+    const worth = where.filter(([, x]) => x >= 5);
+    if (SUPPORTED_LANGS.has(lang)) for (const [name] of worth) (suggest[name] = suggest[name] || []).push(lang);
     const names = (big.length ? big : where).slice(0, 5).map(([name, x]) => `${name} ${x}`).join(', ');
     languageGaps.push(`${lang}: ${n} file(s) present but not extracted (${names}) — ` + (SUPPORTED_LANGS.has(lang)
-      ? `the engine supports it${big.length ? '; add it to extraLanguages for those repos' : `; under the ${threshold}-file threshold in each repo`}`
-      : `the engine has no extractor for it${n < threshold ? `; under the ${threshold}-file threshold, not counted` : ''}`));
+      ? `the engine supports it${worth.length ? '; add it to extraLanguages for those repos' : '; fewer than 5 files in each repo'}`
+      : `the engine has no extractor for it${missing.has(lang) ? '' : `; under the ${threshold}-file threshold, not counted`}`));
   }
   if (Object.keys(suggest).length) languageGaps.push(`to extract the languages above, add to code-graph.config.json: "extraLanguages": ${JSON.stringify(Object.fromEntries(Object.entries(suggest).map(([n, l]) => [n, [...new Set([...((cgConfig.config.extraLanguages || {})[n] || []), ...l])]])))}`);
   languageGaps.push(...cgConfig.config.knownGaps.languages);
@@ -369,7 +372,7 @@ function computeCoverageScorecard(db, { linkSummary, importResult }) {
 const LANGUAGE_EXTS = {
   ts: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'], java: ['.java'], kotlin: ['.kt'], swift: ['.swift'], go: ['.go'],
   ruby: ['.rb', '.rake'], objc: ['.m', '.mm'], python: ['.py'],
-  csharp: ['.cs'], php: ['.php'], dart: ['.dart'], rust: ['.rs'], scala: ['.scala'],
+  csharp: ['.cs'], php: ['.php'], dart: ['.dart'], rust: ['.rs'], scala: ['.scala'], cpp: ['.cc', '.cpp', '.cxx'],
 };
 const SUPPORTED_LANGS = new Set(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc', 'python']);
 
@@ -415,7 +418,7 @@ function main() {
 
   console.log('\n  Pass 1 — service links (HTTP, queues, gRPC, GraphQL)');
   const linkSummary = linkMatcher.run(db, { repos: repoAliases(), serviceHosts: cgConfig.config.serviceHosts, log: m => console.log(m) });
-  const httpEdges = db.prepare("SELECT COUNT(*) n FROM edges WHERE type = 'http'").get().n;
+  const httpEdges = db.prepare("SELECT COUNT(*) n FROM edges WHERE type = 'http' AND is_cross_repo = 1").get().n;
   const mechanismEdges = db.prepare('SELECT COUNT(*) n FROM mechanism_edges').get().n;
   const importResult = runImportCorrelation(db);
   const coverage = computeCoverageScorecard(db, { linkSummary, importResult });

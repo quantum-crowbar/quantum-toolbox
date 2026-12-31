@@ -162,6 +162,16 @@ public class ReviewController {
     'openapi.yaml': 'openapi: 3.0.1\ninfo:\n  title: Loyalty\nservers:\n  - url: https://loyalty.internal/rest\npaths:\n  /members/{id}/points:\n    parameters:\n      - name: id\n    get:\n      operationId: points\n',
     'src/main/java/x/Main.java': 'package x;\npublic class Main { public static void main(String[] a) { } }\n',
   } },
+  portal: { language: 'ts', files: {             // Next.js: routes are files; the whole address of one call is a setting
+    'package.json': pkg('portal', { next: '14', axios: '1' }),
+    'pages/api/cart/[cartId].ts': "const handler = async (req: any, res: any) => { res.json(1); };\nexport default withLogging(handler);\nfunction withLogging(h: any) { return h; }\n",
+    'src/app/(shop)/api/quotes/route.ts': "export async function GET() { return new Response('1'); }\nexport async function POST() { return new Response('1'); }\n",
+    'lib/send.ts': "import axios from 'axios';\nexport const addToCatalog = (p: any) => axios.post(process.env.CATALOG_URL!, p);\nexport const unknownPlace = (p: any) => axios.post(process.env.WAREHOUSE_URL!, p);\n",
+  } },
+  kiosk: { language: 'python', files: {          // the address comes from a helper function
+    'requirements.txt': 'requests\n',
+    'kiosk.py': 'import os\nimport requests\n\ndef portal_base():\n    return os.getenv("PORTAL_URL", "http://portal:3000")\n\ndef cart(cid):\n    return requests.get(portal_base() + f"/api/cart/{cid}")\n',
+  } },
   mobile: { language: 'kotlin', files: {         // Retrofit
     'build.gradle.kts': 'dependencies { implementation("com.squareup.retrofit2:retrofit:2.9.0") }\n',
     'src/main/kotlin/x/Api.kt': 'package x\nimport retrofit2.http.GET\nimport retrofit2.http.Path\ninterface LoyaltyApi {\n  @GET("rest/members/{id}/points") suspend fun points(@Path("id") id: String): Points\n}\n',

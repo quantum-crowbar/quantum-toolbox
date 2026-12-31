@@ -52,6 +52,19 @@ class Builder {
   }
   anno(name, argsKw, target) { this.out.annos.push({ name, args: argsKw.args, kw: argsKw.kw, target }); }
   assign(name, value, node, cls = null) { this.out.assigns.push({ name, value, at: node.startIndex, cls }); }
+  // What a function gives back, for small helpers such as `func topic() string { return os.Getenv("TOPIC") }`
+  returnsOf(f) {
+    const body = f.node.childForFieldName('body') || f.node.namedChildren.find(c => c.type === 'function_body') || f.node;
+    if (/^(arrow_function|function_body)$/.test(f.node.type === 'arrow_function' ? f.node.type : body.type) && body.type !== 'statement_block') {
+      const direct = body.type === 'function_body' ? body.namedChildren[0] : body;
+      if (direct && direct.type !== 'statements') return [this.expr(direct)];
+    }
+    return f.node.descendantsOfType(['return_statement', 'return', 'jump_expression']).slice(0, 4).map(r => {
+      let v = r.namedChildren[0];
+      while (v && /^(expression_list|argument_list)$/.test(v.type)) v = v.namedChildren[0];
+      return v ? this.expr(v) : other(null);
+    });
+  }
   run() {
     const walk = (n, ctx) => {
       const e = this.lang.visit(n, this, ctx) || ctx;
@@ -60,6 +73,7 @@ class Builder {
       for (const c of n.namedChildren) walk(c, e);
     };
     walk(this.root, { cls: null });
+    this.out.returnsOf = f => this.returnsOf(f);
     return this.out;
   }
 }

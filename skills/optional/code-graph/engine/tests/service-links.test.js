@@ -26,12 +26,13 @@ test.after(() => m && m.cleanup());
 const routes = repo => offers.filter(o => o.repo === repo && o.kind === 'http').map(o => o.w).sort();
 const of = (f, t, mech) => links.filter(l => l.f === f && l.t === t && l.m === mech);
 
-test('routes: NestJS, Express, Spring, chi, FastAPI and Rails, with their prefixes', () => {
+test('routes: NestJS, Express, Spring, chi, FastAPI, Rails and Next.js, with their prefixes', () => {
   assert.deepEqual(routes('orders-service'), ['GET /api/orders/:id', 'POST /api/orders']);
   assert.deepEqual(routes('catalog'), ['GET /health', 'GET /v1/products', 'GET /v1/products/:sku', 'POST /v1/products', 'PUT /v1/stock/:sku/level']);
   assert.deepEqual(routes('billing'), ['GET /billing/invoices/{id}', 'POST /billing/invoices/find', 'POST /billing/invoices/search']);
   assert.deepEqual(routes('shipping'), ['GET /labels/{id}', 'GET /v2/shipments/{id}']);
   assert.deepEqual(routes('notifier'), ['GET /health', 'GET /notify/templates/{name}']);
+  assert.deepEqual(routes('portal'), ['ALL /api/cart/:cartId', 'GET /api/quotes', 'POST /api/quotes']);
   assert.deepEqual(routes('storefront'), ['GET /shop/carts/:id']);
 });
 
@@ -46,6 +47,9 @@ const HTTP = [
   ['web', 'notifier', 'GET /notify/templates/{name}', 'http-exact', 'loadTemplate', 'get_template'],
   ['web', 'orders-service', 'POST /api/orders', 'http-exact', 'placeOrder', 'create'],
   ['storefront', 'catalog', 'GET /v1/products/:sku', 'http-exact', 'product', 'getProduct'],
+  ['kiosk', 'portal', 'ALL /api/cart/:cartId', 'http-exact', 'cart', 'handler'],
+  // only the setting's name says where it goes
+  ['portal', 'catalog', 'POST /v1/products', 'http-config-name', 'addToCatalog', 'addProduct'],
 ];
 for (const [f, t, w, how, fn, tn] of HTTP) {
   test(`HTTP: ${f} calls ${w} of ${t}`, () => {
@@ -98,8 +102,8 @@ test('what is not a link is not linked, and says why', () => {
 test('the scorecard counts links, not passes', () => {
   assert.equal(sc.crossRepoMechanismCoverage, '6/6 (100%)', sc.gaps.join('\n'));
   const [linked, linkable] = sc.serviceLinkCoverage.split(' ')[0].split('/').map(Number);
-  assert.equal(linkable - linked, 2, sc.serviceLinkCoverage);     // /health and fetch(url)
-  assert.ok(sc.gaps.some(g => /^http: 1 use\(s\) with an address/.test(g)));
+  assert.equal(linkable - linked, 3, sc.serviceLinkCoverage);     // /health, fetch(url) and WAREHOUSE_URL
+  assert.ok(sc.gaps.some(g => /^http: 2 use\(s\) with an address/.test(g)));
 });
 
 test('a mechanism with code on one side only scores nothing', () => {

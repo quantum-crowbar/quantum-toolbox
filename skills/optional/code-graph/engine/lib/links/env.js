@@ -18,11 +18,13 @@ class Env {
   constructor(config, springStyle) {
     this.config = config;
     this.springStyle = springStyle;  // `${key}` inside a plain string is a configuration placeholder
+    this.fnsByName = new Map();
     this.repoConsts = new Map();     // dotted name and last segment -> [{ expr, file }]
   }
   // Top-level and class-level names are visible from other files; `cls.NAME` too.
   addFile(file) {
     file.byName = new Map();
+    for (const fn of file.fns) if (fn.name) { if (!this.fnsByName.has(fn.name)) this.fnsByName.set(fn.name, []); this.fnsByName.get(fn.name).push({ fn, file }); }
     for (const a of file.assigns) {
       a.scope = enclosing(file, a.at);
       const put = k => { if (!file.byName.has(k)) file.byName.set(k, []); file.byName.get(k).push(a); };
@@ -37,6 +39,14 @@ class Env {
     if (expr.k !== 'str' && expr.k !== 'or' && expr.k !== 'call' && expr.k !== 'mem') return;
     const keys = new Set([name, name.split('.').pop()]);
     for (const k of keys) { if (!this.repoConsts.has(k)) this.repoConsts.set(k, []); this.repoConsts.get(k).push({ expr, file }); }
+  }
+  // The one function of that name, in the file or else in the repo
+  helper(name, file) {
+    if (!name || name.length < 4) return null;
+    const here = file.fns.filter(f => f.name === name);
+    if (here.length) return here.length === 1 ? { fn: here[0], file } : null;
+    const all = this.fnsByName.get(name) || [];
+    return all.length === 1 ? all[0] : null;
   }
   // The value a name has at a position: the last assignment before it in the same function, else one outside any function.
   valueOf(name, file, at) {
@@ -108,6 +118,12 @@ class Env {
         }
         if (PASS_THROUGH.has(e.name)) { const v = this.eval(e.args[0] || e.recv, file, at, depth + 1); return v; }
         if (e.recv && (/^(trimEnd|replace|rstrip|lstrip|removesuffix|concat|toLowerCase|orElse|or|as_deref|unwrap)$/.test(e.name))) return this.eval(e.recv, file, at, depth + 1);
+        const f = this.helper(e.name, file);
+        if (f) {
+          const hints = [];
+          for (const r of f.file.returnsOf(f.fn)) { const v = this.eval(r, f.file, f.fn.end, depth + 2); if (!/^\**$/.test(v.text)) return { text: v.text, hints: [...v.hints, ...hints] }; hints.push(...v.hints); }
+          return star(...hints, e.name);
+        }
         return star(e.name);
       }
       case 'arr': return e.items.length === 1 ? this.eval(e.items[0], file, at, depth + 1) : star();

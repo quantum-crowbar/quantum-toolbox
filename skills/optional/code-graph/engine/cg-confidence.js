@@ -17,6 +17,7 @@ const CONFIDENCE_TIER = {
   'http-param': 'medium',
   'http-short-suffix': 'low',
   'http-public-host': 'low',
+  'http-config-name': 'low',
   // service links that are stored in mechanism_edges (lib/links/match.js)
   'openapi': 'medium',
   'queue-name': 'high',

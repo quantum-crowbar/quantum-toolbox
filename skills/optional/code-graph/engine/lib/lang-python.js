@@ -67,6 +67,8 @@ function collect(root, repoName, fp) {
         return;
       }
       case 'function_definition': {
+        // @overload only declares a signature; the function that runs follows it
+        if (n.parent && n.parent.type === 'decorated_definition' && /@(typing\.|t\.|te\.|typing_extensions\.)?overload\b/.test(n.parent.namedChild(0).text)) return;
         const name = n.childForFieldName('name').text;
         const inClass = cls && n.parent && (n.parent.id === cls.body.id || (n.parent.type === 'decorated_definition' && n.parent.parent.id === cls.body.id));
         const d = emit(inClass ? (name === '__init__' ? 'constructor' : 'method') : 'function', name, inClass ? `${cls.name}.${name}` : name, n, inClass ? cls.name : null);
