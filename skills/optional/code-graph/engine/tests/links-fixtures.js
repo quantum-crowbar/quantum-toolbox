@@ -54,6 +54,8 @@ public class InvoiceService {
   public Invoice find(String id) { return rest.getForObject(ordersUrl + "/api/orders/" + id, Invoice.class); }
   @KafkaListener(topics = "orders.created", groupId = "billing") public void onOrder(String m) { create(m); }
   void create(String m) {}
+  Object window(long key, long from) { return fetch(key, from); }
+  Object guard() { return new RequestMatcher(HttpMethod.PUT, "/orders/fence"); }
   void stripe() { rest.postForObject("https://api.stripe.com/v1/charges", null, String.class); }
 }
 `,
@@ -98,18 +100,21 @@ func Sent() { w := &kafka.Writer{Topic: "shipments.sent"}; w.Close() }
     'app/routers/__init__.py': '',
     'app/routers/templates.py': 'from fastapi import APIRouter\nrouter = APIRouter(prefix="/templates")\n\n@router.get("/{name}")\nasync def get_template(name: str):\n    return render(name)\n\ndef render(name):\n    return name\n',
     'app/consumer.py': 'from aiokafka import AIOKafkaConsumer\nTOPIC = "shipments.sent"\n\nasync def consume():\n    consumer = AIOKafkaConsumer(TOPIC, group_id="n")\n    async for m in consumer:\n        handle(m)\n\ndef handle(m):\n    pass\n',
-    'app/clients.py': 'import os\nimport httpx\nSHIPPING_URL = os.environ["SHIPPING_URL"]\n\nclass ShippingClient:\n    def __init__(self):\n        self.http = httpx.AsyncClient(base_url=SHIPPING_URL)\n\n    async def shipment(self, sid):\n        return await self.http.get(f"/v2/shipments/{sid}")\n\ndef cached(cache):\n    return cache.get("/v2/shipments/1")\n',
+    'app/clients.py': 'import os\nimport httpx\nSHIPPING_URL = os.environ["SHIPPING_URL"]\n\nclass ShippingClient:\n    def __init__(self):\n        self.http = httpx.AsyncClient(base_url=SHIPPING_URL)\n\n    async def shipment(self, sid):\n        return await self.http.get(f"/v2/shipments/{sid}")\n\ndef cached(cache):\n    return cache.get("/v2/shipments/1")\n\ndef cleaned(self, raw):\n    values = self.clean(raw, url="http://shipping/x")\n    return values.get("tracking_number")\n',
   } },
   web: { language: 'ts', files: {                // browser app: client with a base address in another file, relative calls
     'package.json': pkg('web', { axios: '1' }),
     '.env': 'NOTIFIER_URL=http://notifier:8000\n',
     'src/http.ts': "import axios from 'axios';\nexport const catalogApi = axios.create({ baseURL: process.env.CATALOG_URL });\nexport const notifier = axios.create({ baseURL: `${process.env.NOTIFIER_URL}/notify` });\n",
+    'src/sdk.ts': "import { Sdk } from 'some-sdk';\nexport const sdk = new Sdk({ baseUrl: '/', debug: false });\n",
     'src/api.ts': `import { catalogApi, notifier } from './http';
+import { sdk } from './sdk';
 export const loadProduct = (sku: string) => catalogApi.get(\`/v1/products/\${sku}\`);
 export const loadTemplate = (n: string) => notifier.get('/templates/' + n);
 export async function placeOrder(o: any) { return fetch('/api/orders', { method: 'POST', body: JSON.stringify(o) }); }
 export function ping() { return fetch('/health'); }
 export function dynamic(url: string) { return fetch(url); }
+export const drop = (id: string) => sdk.admin.upload.delete(id);
 `,
   } },
   storefront: { language: 'ruby', files: {       // Rails routes and Faraday

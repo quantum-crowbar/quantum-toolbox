@@ -96,6 +96,7 @@ test('what is not a link is not linked, and says why', () => {
   assert.ok(!uses.some(u => /ghost/.test(u.name || '')));         // comments and strings
   assert.ok(!uses.some(u => u.repo === 'orders-service' && u.kind === 'http')); // test files
   assert.ok(!uses.some(u => u.repo === 'notifier' && /cache/.test(u.raw_text)));
+  assert.ok(!uses.some(u => /sdk\.|tracking_number|RequestMatcher|fetch\(key/.test(u.raw_text)), 'calls that only look like requests');
   assert.ok(!offers.some(o => o.repo === 'checkout'));            // the client's copy of the schema
 });
 

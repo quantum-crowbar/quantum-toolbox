@@ -190,7 +190,9 @@ function processPythonRepo(repoName, db, ins) {
     const ranked = top.map(h => [shared(h.fp), h.fp]).sort((a, b) => b[0] - a[0]);
     return ranked[0][0] > ranked[1][0] ? ranked[0][1] : null;
   }
-  const isPackageDir = mod => [...bySuffix.keys()].some(k => k.startsWith(`${mod}.`));
+  const packages = new Set();
+  for (const k of bySuffix.keys()) for (let i = k.indexOf('.'); i > 0; i = k.indexOf('.', i + 1)) packages.add(k.slice(0, i));
+  const isPackageDir = mod => packages.has(mod);
 
   // An expression as { id } | { cls } | { instance } | { ns } | { pkg } | { external } | { local } | null
   function lookup(data, name, at) {

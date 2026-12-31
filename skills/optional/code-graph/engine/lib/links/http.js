@@ -17,10 +17,18 @@ const ROUTER_NAME = /^(app|server|router|route[rs]?|r|e|mux|srv|engine|fastify|a
 const ROUTER_TYPE = /(gin\.(Engine|RouterGroup|IRouter|IRoutes)|echo\.(Echo|Group)|fiber\.(App|Router)|chi\.(Router|Mux)|mux\.Router|http\.ServeMux|FastifyInstance|\bRouter\b|\bApplication\b|\bExpress\b|\bHono\b|FastAPI|APIRouter)/;
 const MOUNTS = /^(use|register|include_router|register_blueprint|mount|Mount|route|include)$/;
 
+const nameKey = (file, name) => `${file.fp}\0${name}`;
+// Functions of a file by name
+function named(file, name) {
+  if (!file.fnsNamed) { file.fnsNamed = new Map(); for (const f of file.fns) { if (!file.fnsNamed.has(f.name)) file.fnsNamed.set(f.name, []); file.fnsNamed.get(f.name).push(f); } }
+  return file.fnsNamed.get(name) || [];
+}
+
 class Routers {
   constructor(cx) {
     this.cx = cx;
-    this.mounts = [];    // { file, call, prefix, child }
+    this.mounts = new Map(); // function, or file and name, of the mounted router -> [{ file, call, prefix }]
+    this.known = new Map();  // call or parameter -> its prefixes; set to null while being worked out, so cycles end
     this.callsByName = null;
     for (const file of cx.files) for (const c of file.calls) if (MOUNTS.test(c.name) && c.recv) this.addMount(file, c);
   }
@@ -32,7 +40,10 @@ class Routers {
     for (const a of lead ? c.args.slice(1) : c.args) {
       if (!['id', 'mem', 'call'].includes(a.k)) continue;
       const child = this.identify(a, file, c.at);
-      if (child) this.mounts.push({ file, call: c, prefix, child });
+      if (!child) continue;
+      const key = child.fn || nameKey(child.file, child.name);
+      if (!this.mounts.has(key)) this.mounts.set(key, []);
+      this.mounts.get(key).push({ file, call: c, prefix });
     }
   }
   // What a mounted expression is: { file, name } a variable, { fn } a function that receives or returns the router
@@ -48,16 +59,15 @@ class Routers {
       if (!target) return null;
       let want = target.whole ? rest.join('.') : [target.name, ...rest].join('.');
       if (!want || want === 'default') { const d = (target.file.byName.get('module.exports') || [])[0]; if (!d) return null; if (d.value.k === 'fn') { const f = target.file.fns.find(x => x.node.id === d.value.node.id); return f ? { fn: f } : null; } want = dotted(d.value) || ''; }
-      const f = target.file.fns.find(x => x.name === want && !x.className);
+      const f = named(target.file, want).find(x => !x.className);
       return f ? { fn: f } : { file: target.file, name: want };
     }
-    const f = file.fns.find(x => x.name === short && !x.lambda);
+    const f = named(file, short).find(x => !x.lambda);
     return f ? { fn: f } : { file, name: short };
   }
-  mountPrefixes(match, depth) {
+  mountPrefixes(key, depth) {
     const out = [];
-    for (const m of this.mounts) {
-      if (!match(m.child)) continue;
+    for (const m of this.mounts.get(key) || []) {
       const base = this.prefixes(m.call.recv, m.file, m.call.at, depth + 1) || ['*'];
       const p = m.prefix ? this.cx.env.eval(m.prefix, m.file, m.call.at).text : '';
       for (const b of base) out.push(join(b, p));
@@ -84,16 +94,24 @@ class Routers {
     for (let f = enclosing(file, at); f; f = f.parent) {
       const i = f.params.indexOf(name);
       if (i < 0) continue;
-      const group = f.lambda ? file.calls.find(c => GROUPING.test(c.name) && c.recv && c.args.some(a => a.k === 'fn' && a.node.id === f.node.id)) : null;
-      if (group) return this.fromCall(group, file, group.at, depth + 1, null);
-      const found = this.mountPrefixes(c => c.fn === f, depth);
-      if (!found.length && f.name) {
-        for (const { file: cf, call } of this.callers(f.name)) { const p = call.args[i] && this.prefixes(call.args[i], cf, call.at, depth + 1); if (p) found.push(...p); }
-      }
-      if (found.length) return [...new Set(found)];
-      return ROUTER_TYPE.test(f.types[name] || '') || ROUTER_NAME.test(name) ? ['*'] : null;
+      const key = `${file.fp}@${f.start}#${i}`;
+      if (this.known.has(key)) return this.known.get(key);
+      this.known.set(key, null);
+      const answer = this.ofParameter(f, i, name, file, depth);
+      this.known.set(key, answer);
+      return answer;
     }
     return null;
+  }
+  ofParameter(f, i, name, file, depth) {
+    const group = f.lambda ? file.calls.find(c => GROUPING.test(c.name) && c.recv && c.args.some(a => a.k === 'fn' && a.node.id === f.node.id)) : null;
+    if (group) return this.fromCall(group, file, group.at, depth + 1, null);
+    const found = this.mountPrefixes(f, depth);
+    if (!found.length && f.name) {
+      for (const { file: cf, call } of this.callers(f.name)) { const p = call.args[i] && this.prefixes(call.args[i], cf, call.at, depth + 1); if (p) found.push(...p); }
+    }
+    if (found.length) return [...new Set(found)];
+    return ROUTER_TYPE.test(f.types[name] || '') || ROUTER_NAME.test(name) ? ['*'] : null;
   }
   callers(name) {
     if (!this.callsByName) {
@@ -103,13 +121,20 @@ class Routers {
     return (this.callsByName.get(name) || []).slice(0, 30);
   }
   fromCall(c, file, at, depth, varName) {
+    if (this.known.has(c)) return this.known.get(c);
+    this.known.set(c, null);
+    const answer = this.readCall(c, file, at, depth, varName);
+    this.known.set(c, answer);
+    return answer;
+  }
+  readCall(c, file, at, depth, varName) {
     const own = c.kw.prefix || c.kw.url_prefix || (c.args[0] && c.args[0].k === 'obj' ? c.args[0].props.prefix || c.args[0].props.basePath : null);
     const pkg = c.recv ? rootName(c.recv) : null;
     const isChild = CHILD_ROUTER.test(c.name);
     if (isChild || (ROOT_ROUTER.test(c.name) && (!c.recv || ROOT_PACKAGE.test(pkg)))) {
       const f = enclosing(file, at);
-      let base = varName ? this.mountPrefixes(m => m.file === file && m.name === varName, depth) : [];
-      if (!base.length && f) base = this.mountPrefixes(m => m.fn === f, depth);
+      let base = varName ? this.mountPrefixes(nameKey(file, varName), depth) : [];
+      if (!base.length && f) base = this.mountPrefixes(f, depth);
       if (!base.length) base = isChild ? ['*'] : [''];
       const p = own ? this.cx.env.eval(own, file, at).text : '';
       return [...new Set(base.map(b => join(b, p)))].map(x => (x === '/' ? '' : x));
@@ -319,7 +344,7 @@ const REST_TEMPLATE = { getForObject: 'GET', getForEntity: 'GET', postForObject:
 function clientBase(cx, e, file, at, depth = 0) {
   if (!e || depth > 5) return null;
   if (e.k === 'call') {
-    for (const src of [e.kw, ...e.args.filter(a => a.k === 'obj').map(a => a.props)]) for (const k of BASE_KEYS) if (src[k]) return cx.env.eval(src[k], file, at);
+    if (e.isNew || CLIENT_MAKER.test(e.name) || CLIENT_TYPE.test(e.name)) for (const src of [e.kw, ...e.args.filter(a => a.k === 'obj').map(a => a.props)]) for (const k of BASE_KEYS) if (src[k]) return cx.env.eval(src[k], file, at);
     if (/^(baseUrl|rootUri|baseURL|SetBaseURL|SetHostURL|target|base_url)$/.test(e.name) && e.args[0]) return cx.env.eval(e.args[0], file, at);
     if (/^(create|new|url_for)$/.test(e.name) && isStr(e.args[0])) return cx.env.eval(e.args[0], file, at);
     return e.recv ? clientBase(cx, e.recv, file, at, depth + 1) : null;
@@ -333,7 +358,7 @@ function clientBase(cx, e, file, at, depth = 0) {
   if (set) return cx.env.eval(set.args[0], file, set.at);
   const imp = file.imports.find(i => i.local === name.split('.')[0]);
   const t = imp && cx.resolveModule(file, imp);
-  if (t) {
+  if (t && (t.whole || !name.includes('.'))) { // sdk.orders.delete(id) is a method of the sdk, not a request
     const n = t.whole ? name.split('.').slice(1).join('.') : t.name;
     const d = n && n !== 'default' ? (t.file.byName.get(n) || [])[0] : (t.file.byName.get('module.exports') || [])[0];
     if (d) return clientBase(cx, d.value.k === 'id' ? ((t.file.byName.get(d.value.name) || [])[0] || d).value : d.value, t.file, d.at, depth + 1);
@@ -370,7 +395,7 @@ function requests(cx) {
       const first = c.args[0], opts = c.args.find(a => a && a.k === 'obj');
 
       // fetch(url, { method }), axios({ url, method }), axios.request({...})
-      if ((!c.recv && FETCHERS.test(c.name)) || (c.recv && /^(request|fetch)$/.test(c.name) && first && (first.k === 'obj' || /window|globalThis/.test(dotted(c.recv) || '')))) {
+      if ((!c.recv && FETCHERS.test(c.name) && file.lang === 'ts') || (c.recv && /^(request|fetch)$/.test(c.name) && first && (first.k === 'obj' || /window|globalThis/.test(dotted(c.recv) || '')))) {
         if (!first) continue;
         const o = first.k === 'obj' ? first : opts;
         const url = first.k === 'obj' ? first.props.url || first.props.uri : first;
@@ -379,7 +404,7 @@ function requests(cx) {
       }
       // NewRequest("GET", url), requests.request("GET", url), this.send("POST", "/x")
       const mi = c.args.findIndex(a => a && (isStr(a) || a.k === 'mem') && methodName(a, cx, file, c.at));
-      if (mi >= 0 && mi < 2 && c.args[mi + 1] && /request|send|call|fetch|exchange|execute|invoke|open|do$/i.test(c.name)) {
+      if (mi >= 0 && mi < 2 && c.args[mi + 1] && /request|send|call|fetch|exchange|execute|invoke|open|do$/i.test(c.name) && !/Matcher|Mapping|Filter|Handler/.test(c.name)) {
         const t = ev(c.args[mi + 1]);
         if (/\//.test(t.text)) { use(methodName(c.args[mi], cx, file, c.at), t, c.recv ? clientBase(cx, c.recv, file, c.at) : null); continue; }
       }

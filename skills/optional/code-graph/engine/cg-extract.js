@@ -326,6 +326,14 @@ function preflightSizeEstimate() {
 }
 
 // Language processors share the same insert statements; a repo may run several (primary plus configured extras).
+// Syntax trees live outside the memory Node watches, so without a nudge the trees of every earlier repo stay until the end.
+let collectGarbage = null;
+function freeSyntaxTrees() {
+  if (process.memoryUsage().rss < 1e9) return;
+  if (!collectGarbage) { require('node:v8').setFlagsFromString('--expose-gc'); collectGarbage = require('node:vm').runInNewContext('gc'); }
+  collectGarbage();
+}
+
 function processRepoLanguage(lang, name, db, ins) {
   return (LANGS[lang] || LANGS.ts).process(name, db, ins);
 }
@@ -488,6 +496,7 @@ function main() {
     const c = cov(name);
     insCov.run(name, c.discovered, c.readFailed, c.parseFailed, c.withSyntaxErrors, c.withNodes);
     updRepo.run(lang, stateKey(states.get(name)), engineHash(name, [lang, ...extra]), new Date().toISOString(), name);
+    freeSyntaxTrees();
   }
   const noSource = [...registryNames].filter(n => !known.has(n) && fs.existsSync(dirOf(n))
     && (!args.refresh || (args.repos || []).includes(n)));
