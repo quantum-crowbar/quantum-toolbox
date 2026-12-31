@@ -36,7 +36,7 @@ analysis_model:
         type: string            # readme, api-doc, adr, inline, etc.
         coverage: string        # high, medium, low
         last_updated: string    # Date or "unknown"
-        accuracy: string        # verified, unverified, outdated
+        accuracy: string        # verified, unverified, outdated; set from the doc-check status, "unverified" when it has not run
 
   # Phase 2: Technology Discovery
   technologies:

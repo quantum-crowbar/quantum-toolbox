@@ -90,6 +90,20 @@
                 "type": "string",
                 "format": "date",
                 "description": "Date the access gap was first recorded (status access-gap); keeps the age of the gap visible across runs."
+              },
+              "codeCheck": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status", "checkedDate"],
+                "description": "Result of checking this page's facts against the code. Written by cg-doc-check.js only; removed when the page changes until its facts are extracted again.",
+                "properties": {
+                  "status": { "type": "string", "enum": ["contradicts-code", "matches-code", "partly-checked", "could-not-check"] },
+                  "accuracy": { "type": "string", "enum": ["verified", "unverified", "outdated"], "description": "The same status in the analysis model's vocabulary." },
+                  "checked": { "type": "integer" },
+                  "contradicted": { "type": "integer" },
+                  "notFound": { "type": "integer" },
+                  "checkedDate": { "type": "string", "format": "date" }
+                }
               }
             }
           }

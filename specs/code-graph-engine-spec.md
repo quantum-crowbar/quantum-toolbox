@@ -43,14 +43,16 @@ skills/optional/code-graph/engine/
 ├── cg-refresh.js             # incremental driver (stale repos only)
 ├── cg-precision-sample.js    # draw / score precision samples
 ├── cg-confidence.js          # resolution label -> confidence tier
+├── cg-doc-check.js           # facts from documents checked against the code (see Document check)
 ├── lib/
 │   ├── common.js             # shared infrastructure: parser, file discovery, node ids, parse coverage, reason enum
 │   ├── typing.js             # receiver-type table queries shared by ts, java, kotlin, swift
 │   ├── lang-<id>.js          # one module per language: ts, java, kotlin, swift, go, ruby, objc
+│   ├── doc-checks.js         # one check per kind of document fact
 │   ├── native.js             # engine shared by kotlin and swift (language specifics arrive as hooks)
 │   └── registry.js, config.js, engine-hash.js, git.js, mechanisms.js, toolkit-version.js,
 │       validate-config.js, structure-warning.js
-├── schema/                   # schema v1 DDL + JSON Schemas
+├── schema/                   # JSON Schemas and the structure notice text (the schema v1 DDL is in cg-extract.js and cg-cross-repo.js)
 └── tests/                    # fixtures, unit tests, smoke tests
 ```
 
@@ -64,13 +66,14 @@ A consuming metarepo keeps only:
 
 | Field | Purpose |
 |-------|---------|
-| `paths` | `{ registry, code, graph, docs, manifest }` locations relative to the metarepo root when they differ from the defaults. The registry is found in `specs/repos.json`, else `repos.json`. |
+| `paths` | `{ registry, code, graph, docs, docCheck, manifest }` locations relative to the metarepo root when they differ from the defaults. The registry is found in `specs/repos.json`, else `repos.json`. |
 | (registry) | The repo list is the metarepo registry: `{repositories:[...]}`, `{repos:[...]}` or a bare list. Each entry supplies `name` (or `service_name`) and where it lives under `code/` (`path`, else `localPath`, else the name, so nested layouts work). Optional: `language`, `tags[]`, `domains[]`, `graphExcludePrefixes[]`. |
-| `exclude` | Directory and glob excludes added to the engine defaults. |
+| `exclude` | Directory names (no globs) added to the engine defaults. |
 | `frameworkAllowlist` | `{ "<lang>": ["name"] }` extra framework/SDK call names classified `external-package`, appended to the engine defaults. |
 | `entryDecorators` | `["Name"]` extra TypeScript decorators that mark an entry point. |
 | `packageScopeMap` | `{ "@scope/name": "repo" }` explicit package-to-repo links for the import correlation. |
 | `localPasses` | `[{ name, command, args, reason }]` declared project-specific tools run by `cg-refresh` after the cross-repo pass (no shell, user privileges: review changes like `package.json` scripts). Listed as declared exceptions in the structure notice. |
+| `docCheck` | `{ documents: ["path"] }` files and directories whose facts `cg-doc-check.js` checks, besides the mirrored pages in the manifest. |
 | `extraLanguages` | `{ "<repo>": ["objc"] }` — languages to extract in addition to the repo's primary one (mixed-language repos). |
 | `ignoreLanguages` / `languageGapThreshold` | Languages left out of the language-coverage gaps; minimum file count (default 25) for a language to count as present. |
 
@@ -147,13 +150,13 @@ Pinned core: `tree-sitter@0.21.x`. `tree-sitter-cli` is a dev dependency only be
 ## Passes
 
 1. **Extract** (`cg-extract.js`): per repo, scoped delete and insert, so re-extracting one repo never touches another repo's rows. Records `commit_sha`, parse coverage and skipped files. Large files must never be skipped silently; skips are counted and reported.
-2. **Cross-repo** (`cg-cross-repo.js`): HTTP path and method correlation, base-URL suffix matching, package imports, Maven and Gradle dependencies. Idempotent: clears only its own rows before re-inserting.
-3. **Mechanisms** (`cg-mechanisms.js`): classifies unresolved calls (reason enum) and detects cross-repo mechanisms (HTTP, message queues, gRPC, GraphQL, shared DB tables, OpenAPI clients, shared config). Writes the coverage scorecard fields. Where a mechanism produces zero edges although both producers and consumers were detected, log the nearest non-matching pairs.
+2. **Cross-repo** (`cg-cross-repo.js`): HTTP path and method correlation, base-URL suffix matching, package imports, Maven dependencies, Kafka topics. Idempotent: clears only its own rows before re-inserting.
+3. **Mechanisms** (`lib/mechanisms.js`, run by `cg-cross-repo.js`): detects which cross-repo mechanisms are present (message queues, gRPC, GraphQL, OpenAPI) and writes the coverage scorecard. When HTTP correlation finds no match although both sides exist, it logs the closest non-matching pairs. Unresolved calls get their reason during extraction.
 4. **Reports** (`cg-reports.js`): the views and reports defined by the skill, generated only from the DB.
 
 ## Incremental refresh
 
-`cg-refresh.js` re-runs pass 1 only for repos whose `HEAD` differs from the stored `commit_sha`, then runs passes 2 to 5 globally (they are cheap relative to extraction).
+`cg-refresh.js` re-runs pass 1 only for repos whose `HEAD` differs from the stored `commit_sha`, then runs the cross-repo pass and the declared `localPasses` globally; reports are regenerated only with `--reports`.
 
 - Refuse to extract from a repo with tracked local changes (the SHA would not describe the code).
 - Validate the SHA format and that the path is a repository root.
@@ -176,6 +179,17 @@ Any future suppression rule must pass both gates on a reference corpus before it
 
 Candidate direction: improve extraction so fewer calls fall through to name-only matching (more receiver typing), rather than filtering afterwards.
 
+## Document check
+
+`cg-doc-check.js` compares facts a model took from documents with each repository at `HEAD`. The model writes `doc_check/facts/*.json` (`schema/doc-facts.schema.json`, which has no field for a verdict); only the script assigns one.
+
+- **Absence is a contradiction only when the search is complete.** Otherwise the verdict is `not-found`. A missing link between services is never a contradiction.
+- **The quote must be in the document**, else the fact is rejected. Facts of a changed document are ignored until they are extracted again.
+- **Answers from reviewers live in `doc_check/reviews.json`**, outside `code_graph.sqlite`, because a full extraction deletes that file. Each records whether a person or an AI gave it; only a person can dismiss a flag.
+- **Limits today:** route paths exist for TypeScript decorators and Ruby only, so endpoint facts about other languages are `not-found`.
+
+Procedure and verdicts: `skills/optional/doc-check/`.
+
 ## Test coverage (optional)
 
 Populating `is_tested` and `test_coverage_pct` requires installing dependencies and running each repo's test suite. The workflow asks before doing so and never runs it silently; the engine itself collects nothing here (see the `localPasses` slot).
@@ -191,7 +205,7 @@ A run is complete only when the scorecard is written and these checks hold:
 | Reason enum | Every unresolved call has a reason from the closed enum |
 | Resolution | Every edge has a known `resolution` label |
 | Parse coverage | Files parsed / files found is recorded per repo; every skip is named |
-| Precision sample | Seeded stratified sample drawn and scored; results in `meta` and the manifest |
+| Precision sample | Seeded stratified sample drawn and scored; results in `stats.json` and the manifest |
 | Mechanism coverage | Per mechanism: detected, correlated, or a named reason for zero |
 | Scorecard | `repoCoverage`, `languageCoverage`, `crossRepoMechanismCoverage`, `edgeResolutionCoverage` written to the analysis manifest |
 

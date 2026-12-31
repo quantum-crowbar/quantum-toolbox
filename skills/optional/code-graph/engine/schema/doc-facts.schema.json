@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "doc_check/facts/*.json",
+  "description": "Facts a model took from one document. The model writes this file; cg-doc-check.js checks it. A verdict has no place here on purpose.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["document", "contentHash", "extractedBy", "facts"],
+  "properties": {
+    "document": { "type": "string", "description": "Path of the document, relative to the metarepo root." },
+    "contentHash": { "type": "string", "description": "sha256 of the document, copied from `cg-doc-check.js pending`." },
+    "extractedBy": { "type": "string", "description": "Model that wrote the facts." },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["quote", "type", "tense"],
+        "properties": {
+          "quote": { "type": "string", "description": "Exact words from the document. A fact whose quote is not in the document is rejected." },
+          "tense": { "type": "string", "enum": ["current", "plan", "history"], "description": "current = the document says it is true now." },
+          "type": { "type": "string", "enum": ["file", "command", "technology", "setting", "table", "column", "endpoint", "dependency", "behaviour", "ownership", "other"] },
+          "repo": { "type": ["string", "null"], "description": "Repository name from the registry; null when the document does not make it clear." },
+          "claim": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "file: path. command: command. technology: package, version. setting: key, value, file. table: name. column: table, name. endpoint: method, path. dependency: to, via.",
+            "properties": {
+              "path": { "type": "string" },
+              "command": { "type": "string" },
+              "package": { "type": "string", "description": "Name as declared in the manifest (pg, not PostgreSQL)." },
+              "version": { "type": "string" },
+              "key": { "type": "string" },
+              "value": { "type": "string" },
+              "file": { "type": "string" },
+              "name": { "type": "string" },
+              "table": { "type": "string" },
+              "method": { "type": "string" },
+              "to": { "type": "string", "description": "Repository name of the service that is called." },
+              "via": { "type": "string", "enum": ["http", "queue", "import"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -34,6 +34,7 @@ Some skills may recommend reading other skills first:
 | `coding-profile` | None (reads source directly; `codebase-analysis` output can supplement) |
 | `code-graph` | `codebase-analysis` (required — provides source model); `arch-analysis` (optional, for View 09 output) |
 | `analysis-tracking` | None (standalone; works alongside any analysis skill) |
+| `doc-check` | None (its script ships in the `code-graph` engine; `code-graph` output is needed for endpoint and service-link facts) |
 | `update-logs` | None (standalone; recommended alongside any analysis skill that modifies docs) |
 
 ---
@@ -64,6 +65,7 @@ Some skills can be explicitly invoked during a session:
 | `coding-profile` | `"Create coding profile"` / `"Profile this directory"` / `"Profile repos: ..."` | Generate per-stack coding skill files from real repo code |
 | `code-graph` | `"Build code graph"` / `"Trace call graph for <entry point>"` / `"Find hot paths"` | Function-level call graph analysis with adaptive YAML/SQLite backend |
 | `analysis-tracking` | `"Check analysis staleness"` / `"Update analysis views"` / `"Set up analysis tracking"` | Detect code staleness or toolkit version changes; generate new views incrementally |
+| `doc-check` | `"Check documents against code"` / `"Which docs are outdated?"` / `"List documents for review"` | Check document facts against code and write the review lists |
 | `update-logs` | `"Create update log"` / `"Write update log"` | Structured audit trail for the current session's changes |
 
 See each skill's README for full invocation options.

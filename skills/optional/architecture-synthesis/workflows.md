@@ -258,10 +258,13 @@ For each component:
   visual_data + spec_data → enriched_component
 
 Priority (when conflict):
-  1. Explicit spec values
-  2. Visual labels
-  3. Inferred defaults
+  1. Code, for anything code can show (technology, endpoints, tables, settings)
+  2. Explicit spec values
+  3. Visual labels
+  4. Inferred defaults
 ```
+
+When code and a spec disagree, use the code and list the disagreement in the output. When no code is available, label spec values "from a document, not confirmed in code". The `doc-check` skill does this check with a script.
 
 ---
 

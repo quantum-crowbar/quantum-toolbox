@@ -478,6 +478,11 @@ For each stale repo the user confirmed:
      Invoke code-graph skill Phase 0.0 (scope pre-filled from manifest)
      On completion: Phase 4C + 4D (manifest update + commit)
 
+3a. If the doc-check skill is enabled AND a doc or a repo changed:
+     Run doc-check workflow steps 2-4 (extract facts from new or changed docs,
+     then check all facts). Do this before any step that uses facts from docs.
+     Report: documents that contradict the code, and the path of the review lists.
+
 4. If code graph was updated (step 3) AND reports/sqlite-cookbook.md exists:
      Re-run code-graph Phase 4B.5 (cookbook generation) to regenerate the cookbook
      with updated stats from the refreshed SQLite file.

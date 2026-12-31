@@ -53,6 +53,7 @@ Enable these by checking them in your project's `AGENTS.md`:
 | **coding-profile** | Generate per-stack coding skill files from real repository code — conventions, testing, error handling, API design | [optional/coding-profile/](optional/coding-profile/) |
 | **code-graph** | Function-level call graph: hot paths, dead code, entry point tracing, cycle detection. Adaptive YAML/SQLite backend | [optional/code-graph/](optional/code-graph/) |
 | **analysis-tracking** | Track analyzed commits and toolkit version; detect code staleness and new views after toolkit upgrades | [optional/analysis-tracking/](optional/analysis-tracking/) |
+| **doc-check** | Check facts from documents against the code; flag facts and documents for accuracy; list documents for review | [optional/doc-check/](optional/doc-check/) |
 | **update-logs** | Structured audit trail for agentic multi-file changes — what changed, why, what was read, what is still open | [optional/update-logs/](optional/update-logs/) |
 
 ---

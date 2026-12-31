@@ -11,6 +11,7 @@
     "cg:cross-repo": "node cg-cross-repo.js",
     "cg:reports": "node cg-reports.js",
     "cg:all": "node cg-extract.js && node cg-cross-repo.js && node cg-reports.js",
+    "cg:doc-check": "node cg-doc-check.js check",
     "cg:refresh": "node cg-refresh.js",
     "test": "node --test \"tests/*.test.js\""
   },

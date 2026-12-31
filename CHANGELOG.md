@@ -16,7 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`doc-check` skill: facts from documents are checked against the code.** An agent takes facts out of mirrored pages, READMEs and specs; `cg-doc-check.js` (in the code-graph engine, no model involved) gives each one a verdict at the repository's `HEAD` and writes the lists of documents to fix, to rewrite or archive, and that could not be checked. Absence counts as a contradiction only when the search is complete. Reviewer answers are kept across runs and record whether a person or an AI gave them.
+- Manifest schema: `lastAnalysis.docs[*].codeCheck` holds the document's status. Config: `docCheck.documents` and `paths.docCheck`.
+
+### Changed
+
+- `architecture-synthesis` ranks code above spec values for anything code can show; before, an explicit spec value won.
+- `/update` runs the document check when `doc-check` is enabled, and the arch-analysis documentation audit reads its results.
+
 ### Fixed
+
+- `specs/code-graph-engine-spec.md` still described `cg-mechanisms.js`, glob excludes, Gradle correlation, a DDL in `schema/` and precision results in `meta`; none of these exist.
 
 - `skills/manifest.yaml` `version` still read `3.3.0` at the `v3.3.1` tag, so the
   `toolboxVersion` check reported a stale toolkit for projects that were on 3.3.1. Bumped to `3.3.1`.
