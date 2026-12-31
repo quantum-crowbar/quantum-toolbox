@@ -17,7 +17,7 @@ const TYPING = path.join(LIB, 'typing.js');
 const NATIVE = path.join(LIB, 'native.js');
 // Files that only matter to repos extracted with that language.
 const LANG_FILES = {
-  ts: [path.join(LIB, 'lang-ts.js'), TYPING],
+  ts: [path.join(LIB, 'lang-ts.js'), path.join(LIB, 'ts-modules.js'), TYPING],
   java: [path.join(LIB, 'lang-java.js'), TYPING],
   kotlin: [path.join(LIB, 'lang-kotlin.js'), NATIVE, TYPING],
   swift: [path.join(LIB, 'lang-swift.js'), NATIVE, TYPING],
