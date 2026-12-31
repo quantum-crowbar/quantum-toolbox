@@ -8,6 +8,7 @@ const { Parser, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, classifyMemb
 const { findField, findReturnType, findMembers, implementationsOf } = require('./typing');
 const { SOURCE_EXTS, createResolver } = require('./ts-modules');
 const { dirOf } = require('./registry');
+const links = require('./links');
 const cgConfig = require('./config');
 
 const TS_EXCLUDE_SUFFIXES = [
@@ -29,10 +30,6 @@ const HTTP_METHOD_BY_DECORATOR = {
   Get: 'GET', Post: 'POST', Put: 'PUT', Delete: 'DELETE',
   Patch: 'PATCH', Head: 'HEAD', Options: 'OPTIONS', All: 'ALL',
 };
-
-// Client-side member-call names considered candidate outbound HTTP calls
-// (only recorded when the enclosing node is already tagged 'external')
-const HTTP_CALL_METHODS = new Set(['get', 'post', 'put', 'delete', 'patch']);
 
 const JS_GLOBAL_TYPES = new Set(['Array', 'Object', 'Promise', 'JSON', 'Math', 'Date', 'Number', 'String', 'Map', 'Set', 'Buffer', 'Error', 'Symbol', 'Reflect', 'Intl']);
 
@@ -325,62 +322,6 @@ function objectMemberName(member, name) {
   return nm && nm.type === 'identifier' ? `${nm.text}.${name}` : name;
 }
 
-/**
- * Walks up from a call site looking for the nearest enclosing
- * `const <identName> = '...'` / `const <identName> = \`...\`` in the same or
- * an outer block — the common `const url = \`${base}/x/${id}\`; fetch(url, ...)`
- * idiom. Best-effort/heuristic: no real data-flow analysis, just lexical
- * scan of sibling statements.
- */
-function resolveLocalStringVar(fromNode, identName) {
-  let scope = fromNode.parent;
-  while (scope) {
-    if (scope.type === 'statement_block' || scope.type === 'program') {
-      for (let i = 0; i < scope.namedChildCount; i++) {
-        const stmt = scope.namedChild(i);
-        if (stmt.type !== 'lexical_declaration' && stmt.type !== 'variable_declaration') continue;
-        for (let j = 0; j < stmt.namedChildCount; j++) {
-          const decl = stmt.namedChild(j);
-          if (decl.type !== 'variable_declarator') continue;
-          const nameNode = decl.childForFieldName('name');
-          const valueNode = decl.childForFieldName('value');
-          if (nameNode && nameNode.text === identName && valueNode) {
-            if (valueNode.type === 'string') return valueNode.text.replace(/^['"`]|['"`]$/g, '');
-            if (valueNode.type === 'template_string') {
-              return valueNode.text.replace(/^`|`$/g, '').replace(/\$\{[^}]*\}/g, '*');
-            }
-          }
-        }
-      }
-    }
-    scope = scope.parent;
-  }
-  return null;
-}
-
-/**
- * Best-effort extraction of the HTTP method from a `fetch(url, { method: 'X' })`
- * call's options object. Defaults to 'GET' (fetch's own default) when no
- * options object or no literal `method` field is present.
- */
-function extractFetchMethod(callExprNode) {
-  const argsNode = callExprNode.childForFieldName('arguments');
-  if (!argsNode || argsNode.namedChildCount < 2) return 'GET';
-  const opts = argsNode.namedChild(1);
-  if (opts.type !== 'object') return 'GET';
-  for (let i = 0; i < opts.namedChildCount; i++) {
-    const prop = opts.namedChild(i);
-    if (prop.type !== 'pair') continue;
-    const keyNode = prop.childForFieldName('key');
-    const valNode = prop.childForFieldName('value');
-    const keyText = keyNode ? keyNode.text.replace(/^['"]|['"]$/g, '') : null;
-    if (keyText === 'method' && valNode && valNode.type === 'string') {
-      return valNode.text.replace(/^['"`]|['"`]$/g, '').toUpperCase();
-    }
-  }
-  return 'GET';
-}
-
 function checkIsEntryPointTs(declNode, fp, decoratorNames) {
   if (decoratorNames && decoratorNames.some(d => ENTRY_DECORATORS.has(d.name))) return true;
   if (isExported(declNode) && /(server|routes?|handler|bootstrap|main|app)\.(ts|js)$/i.test(fp)) {
@@ -640,13 +581,6 @@ function typeOfTsExpr(n, cx) {
     }
     default: return null;
   }
-}
-
-function calleeName(exprNode) {
-  if (!exprNode) return null;
-  if (exprNode.type === 'identifier') return { kind: 'plain', name: exprNode.text };
-  const prop = exprNode.type === 'member_expression' ? exprNode.childForFieldName('property') : null;
-  return prop ? { kind: 'member', name: prop.text } : null;
 }
 
 // Members of Map and Set: on a receiver of unknown type these are not guessed to be the one repo method with that name.
@@ -964,7 +898,7 @@ function processTsRepo(repoName, db, ins) {
       if (rt) {
         const file = classFile(rt.type, data, fnNode.startIndex) || (rt.type === context(cur).owner ? data.abs : null);
         let ids = narrow(findMembers(rt.type, name, tsTc), rt.type, file);
-        if (ids && ids.length) return { ids: ids.slice(0, 6), how: object.type === 'this' && declById.get(ids[0]).className === cur.className ? 'same-class' : 'receiver-type', dynamic: 1 };
+        if (ids && ids.length) return { ids: ids.slice(0, 6), how: 'receiver-type', dynamic: 1 };
         ids = implementationsOf(rt.type, name, tsTc);
         if (ids.length) return { ids: ids.slice(0, 6), how: 'implementation', dynamic: 1 };
         return { reason: tsTc.types.has(rt.type) ? REASON_TYPE_ALIAS : REASON_EXTERNAL };
@@ -1019,7 +953,7 @@ function processTsRepo(repoName, db, ins) {
       const own = data.declByNode.get(node.id);
       if (own) { own.outer = cur.isModule ? null : cur; own.chainIds = ((data.declMeta.get(own.id) || {}).route || {}).chainIds || null; cur = own; }
       switch (node.type) {
-        case 'call_expression': case 'new_expression': call(node, cur); httpCalls(node, cur, data); break;
+        case 'call_expression': case 'new_expression': call(node, cur); break;
         case 'import_statement': return;
         case 'assignment_expression': { const l = node.childForFieldName('left'); if (l && /^(module\.)?exports\b/.test(l.text)) { if (node.childForFieldName('right').type === 'identifier') return; } break; }
         case 'identifier': case 'member_expression': reference(node, cur); break;
@@ -1034,25 +968,23 @@ function processTsRepo(repoName, db, ins) {
   const tagsOf = db.prepare('SELECT tags FROM nodes WHERE id = ?');
   for (const id of referenced) { const r = tagsOf.get(id); if (r) tagUpdate.run(JSON.stringify([...new Set([...JSON.parse(r.tags), 'referenced'])]), id); }
 
-  function httpCalls(child, cur, data) {
-    if (child.type !== 'call_expression' || cur.isModule) return;
-    if (cur.isExternal === undefined) cur.isExternal = calcTags(cur.node, data.fp).includes('external');
-    if (!cur.isExternal) return;
-    const info = calleeName(child.childForFieldName('function'));
-    if (info && info.kind === 'member' && HTTP_CALL_METHODS.has(info.name.toLowerCase())) {
-      const pathArg = extractPathArg(child);
-      if (pathArg && pathArg.includes('/')) ins.httpCall.run(cur.id, repoName, info.name.toUpperCase(), pathArg, child.text.slice(0, 160));
-    } else if (info && info.kind === 'plain' && info.name === 'fetch') {
-      const argsNode = child.childForFieldName('arguments');
-      const firstArg = argsNode && argsNode.namedChildCount > 0 ? argsNode.namedChild(0) : null;
-      let pathArg = null;
-      if (firstArg && (firstArg.type === 'string' || firstArg.type === 'template_string')) pathArg = extractPathArg(child);
-      else if (firstArg && firstArg.type === 'identifier') pathArg = resolveLocalStringVar(child, firstArg.text);
-      if (pathArg && pathArg.includes('/')) ins.httpCall.run(cur.id, repoName, extractFetchMethod(child), pathArg, child.text.slice(0, 160));
-    }
-  }
-
   process.stdout.write(` → ${String(edgeCount).padStart(6)} edges\n`);
+  // The file that defines what an import names, followed through re-exports.
+  const definingFile = (file, name, depth = 0) => {
+    const data = perFile.get(file);
+    if (!data || depth > 5 || !name || name === '*') return file;
+    const e = data.exportsMap.get(name);
+    if (e && e.from) { const r = modules.resolve(file, e.from); return r.file ? definingFile(r.file, e.name, depth + 1) : file; }
+    if (!e) for (const s of data.stars) { const r = modules.resolve(file, s); if (r.file && r.file !== file && resolveExport(r.file, name)) return definingFile(r.file, name, depth + 1); }
+    return file;
+  };
+  links.scan({ lang: 'ts', repoName, db, ins, files: [...perFile.values()],
+    resolveModule: (fp, spec, name) => {
+      const r = modules.resolve(path.join(repoDir, fp), spec);
+      if (!r.file || !perFile.has(r.file)) return null;
+      const target = perFile.get(definingFile(r.file, name));
+      return target ? { fp: target.fp } : null;
+    } });
   return { nodeCount, edgeCount };
 }
 

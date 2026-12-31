@@ -17,6 +17,10 @@ export class G {
   @Subscribe('topic')
   handle(): void {}
 }
+
+// two owners, so the engine cannot tell which one x.frobnicate() reaches
+export class P { frobnicate(): void {} }
+export class Q { frobnicate(): void {} }
 `,
   },
 };

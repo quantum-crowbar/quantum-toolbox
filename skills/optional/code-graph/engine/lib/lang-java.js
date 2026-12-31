@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { Parser, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, classifyMemberReason, parseSource, cov, rel, nid, collectFiles, countDecisionNodes, isInsideConditional, calcTags, firstChildOfType } = require('./common');
 const { findField, findReturnType, findMembers, implementationsOf } = require('./typing');
 const { dirOf } = require('./registry');
+const links = require('./links');
 
 const JAVA_EXCLUDE_SUFFIXES = ['Test.java', 'Tests.java', 'IT.java'];
 
@@ -291,7 +292,7 @@ function processJavaRepo(repoName, db, ins) {
         if (rt && !tc.retTypes.has(`${lastSeg}.${d.name}`)) tc.retTypes.set(`${lastSeg}.${d.name}`, rt);
       }
     }
-    perFile.set(abs, { fp, decls, allNames });
+    perFile.set(abs, { fp, root: tree.rootNode, decls, allNames });
   }
   for (const [name, info] of tc.types) {
     for (const s of info.supers) {
@@ -398,6 +399,7 @@ function processJavaRepo(repoName, db, ins) {
   }
 
   process.stdout.write(` → ${String(edgeCount).padStart(6)} edges\n`);
+  links.scan({ lang: 'java', repoName, db, ins, files: [...perFile.values()] });
   return { nodeCount, edgeCount };
 }
 

@@ -25,11 +25,12 @@ const { tierOf } = require('./cg-confidence');
 const cgConfig = require('./lib/config');
 const { engineHash } = require('./lib/engine-hash');
 const { repoState, stateKey } = require('./lib/git');
-const { collectFiles, REPO_EXCLUDE_PREFIXES, cov, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, REASON_MISSING_REPO } = require('./lib/common');
+const links = require('./lib/links');
+const { SCHEMA_VERSION, collectFiles, REPO_EXCLUDE_PREFIXES, cov, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, REASON_MISSING_REPO } = require('./lib/common');
 
 // One module per language (lib/lang-*.js), each exporting { id, EXTS, EXCLUDE_SUFFIXES, process }. Order matters: when a repo
 // has no "language" field, the extension group with the most files wins and ties go to the earlier entry.
-const LANGS = Object.fromEntries(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc'].map(id => [id, require(`./lib/lang-${id}`)]));
+const LANGS = Object.fromEntries(['ts', 'java', 'kotlin', 'swift', 'go', 'ruby', 'objc', 'python'].map(id => [id, require(`./lib/lang-${id}`)]));
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 const ROOT      = cgConfig.root;
@@ -148,18 +149,29 @@ CREATE TABLE edge_candidates (
   candidate_ids   TEXT
 );
 
--- Outbound HTTP-ish call sites (SDK/adapter/client call expressions whose
--- first argument looks like a URL path). Populated only for nodes already
--- tagged 'external' by calcTags(). Cross-referenced against nodes.route_path/
--- route_method by scripts/cg-cross-repo.js to populate cross-repo edges.
-CREATE TABLE http_calls (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  node_id       TEXT NOT NULL,
-  repo          TEXT NOT NULL,
-  method        TEXT,
-  path_literal  TEXT,
-  raw_text      TEXT
+-- What each repo offers to others and what it uses (lib/links). cg-cross-repo.js joins the two sides and fills status.
+--   role   offer (route, consumer, gRPC service, GraphQL field) | use (request, producer, client, operation)
+--          | bind (queue \`host\` receives what is sent to \`name\`) | define (gRPC service in a .proto file)
+--   name   path, topic, queue, service or field; '*' stands for a part only known at runtime; NULL when nothing is readable
+--   host   HTTP: the host of the address; bind: the queue or subscription; define: the proto package
+CREATE TABLE offers_uses (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id   TEXT,
+  repo      TEXT NOT NULL,
+  role      TEXT NOT NULL,
+  kind      TEXT NOT NULL,      -- http | queue | grpc | graphql
+  mechanism TEXT NOT NULL,      -- http | openapi | kafka | amqp | sqs | sns | pubsub | grpc | graphql
+  method    TEXT,
+  name      TEXT,
+  host      TEXT,
+  hints     TEXT DEFAULT '[]',  -- names met while reading the address or topic, such as ORDERS_URL
+  raw_text  TEXT,
+  location  TEXT,
+  source    TEXT DEFAULT 'code', -- code | config | openapi | proto | schema
+  status    TEXT                 -- set by the cross-repo pass, see lib/links/match.js
 );
+CREATE VIEW http_calls AS
+  SELECT id, node_id, repo, method, name AS path_literal, raw_text FROM offers_uses WHERE role = 'use' AND kind = 'http';
 
 -- Repository metadata from the registry (specs/repos.json) plus per-repo extraction state
 CREATE TABLE repos (
@@ -211,7 +223,6 @@ CREATE TABLE meta (
   value TEXT
 );
 `;
-const SCHEMA_VERSION = '1';
 
 
 
@@ -338,7 +349,7 @@ function purgeRepo(db, name, dropRepoRow) {
   db.prepare('DELETE FROM edge_candidates WHERE from_node IN (SELECT id FROM nodes WHERE repo = ?)').run(name);
   db.prepare('DELETE FROM edges WHERE from_repo = ?').run(name);
   db.prepare('DELETE FROM unresolved_calls WHERE repo = ?').run(name);
-  db.prepare('DELETE FROM http_calls WHERE repo = ?').run(name);
+  db.prepare('DELETE FROM offers_uses WHERE repo = ?').run(name);
   db.prepare('DELETE FROM nodes WHERE repo = ?').run(name);
   db.prepare('DELETE FROM parse_coverage WHERE repo = ?').run(name);
   if (dropRepoRow) db.prepare('DELETE FROM repos WHERE name = ?').run(name);
@@ -347,7 +358,7 @@ function purgeRepo(db, name, dropRepoRow) {
 // ─── Main ─────────────────────────────────────────────────────────────────────
 function main() {
   console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('  Code Graph Extraction v2 — tree-sitter (TS/JS + Java)');
+  console.log('  Code Graph Extraction v2 — tree-sitter');
   console.log(`  Started: ${new Date().toISOString()}`);
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
@@ -457,13 +468,13 @@ function main() {
         if (n > 1) candStmt.run(from, text, site, n, JSON.stringify(cands.slice(0, 5)));
       },
     },
-    httpCall: db.prepare(`INSERT INTO http_calls (node_id,repo,method,path_literal,raw_text)
-      VALUES (?,?,?,?,?)`),
+    link: db.prepare(`INSERT INTO offers_uses (node_id,repo,role,kind,mechanism,method,name,host,hints,raw_text,location,source)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`),
   };
 
   console.log(`\n  Database: ${path.relative(ROOT, DB_PATH)}\n  Extracting repos:\n`);
 
-  const byLang = { ts: 0, java: 0, kotlin: 0, swift: 0, go: 0, ruby: 0, objc: 0 };
+  const byLang = { ts: 0, java: 0, kotlin: 0, swift: 0, go: 0, ruby: 0, objc: 0, python: 0 };
   for (const { lang } of REPOS) byLang[lang in byLang ? lang : 'ts']++;
 
   const insCov = db.prepare(`INSERT OR REPLACE INTO parse_coverage
@@ -473,6 +484,7 @@ function main() {
     if (args.refresh) purgeRepo(db, name, false);
     for (const l of [lang, ...extra.filter(x => x !== lang)]) processRepoLanguage(l, name, db, ins);
     reclassifyLibraryCalls(db, name);
+    links.finishRepo(name, db, ins);
     const c = cov(name);
     insCov.run(name, c.discovered, c.readFailed, c.parseFailed, c.withSyntaxErrors, c.withNodes);
     updRepo.run(lang, stateKey(states.get(name)), engineHash(name, [lang, ...extra]), new Date().toISOString(), name);
@@ -480,6 +492,8 @@ function main() {
   const noSource = [...registryNames].filter(n => !known.has(n) && fs.existsSync(dirOf(n))
     && (!args.refresh || (args.repos || []).includes(n)));
   for (const name of noSource) {
+    db.prepare('DELETE FROM offers_uses WHERE repo = ?').run(name);
+    links.finishRepo(name, db, ins); // a repo that only holds .proto, OpenAPI or schema files
     updRepo.run(null, stateKey(repoState(dirOf(name))), engineHash(name, []), new Date().toISOString(), name);
   }
   setMeta.run('engineHash', hash);
@@ -825,7 +839,7 @@ function main() {
   const summary = {
     ...s,
     generatedAt: new Date().toISOString(),
-    method: 'tree-sitter (TS/JS, Java, Kotlin, Swift, Go, Ruby, Objective-C grammars) + node:sqlite',
+    method: 'tree-sitter (TS/JS, Java, Kotlin, Swift, Go, Ruby, Objective-C, Python grammars) + node:sqlite',
     reposScanned: REPOS.length,
     reposDetail: REPOS,
     reposByLanguage: byLang,

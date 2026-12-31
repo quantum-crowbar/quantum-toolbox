@@ -4,6 +4,7 @@ const Go = require('tree-sitter-go');
 const fs = require('node:fs');
 const { Parser, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, parseSource, cov, rel, nid, collectFiles, countDecisionNodes, isInsideConditional, calcTags } = require('./common');
 const { dirOf } = require('./registry');
+const links = require('./links');
 
 const GO_EXCLUDE_SUFFIXES = ['_test.go'];
 
@@ -121,7 +122,7 @@ function processGoRepo(repoName, db, ins) {
         byNameAnywhere.get(memberKey).push(d.id);
       }
     }
-    perFile.set(abs, { fp, decls, allNames, importAliases });
+    perFile.set(abs, { fp, root: tree.rootNode, decls, allNames, importAliases });
   }
   process.stdout.write(` → ${String(nodeCount).padStart(6)} nodes`);
 
@@ -179,6 +180,7 @@ function processGoRepo(repoName, db, ins) {
   }
 
   process.stdout.write(` → ${String(edgeCount).padStart(6)} edges\n`);
+  links.scan({ lang: 'go', repoName, db, ins, files: [...perFile.values()] });
   return { nodeCount, edgeCount };
 }
 

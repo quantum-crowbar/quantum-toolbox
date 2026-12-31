@@ -13,6 +13,20 @@ const CONFIDENCE_TIER = {
   'unique-name': 'medium',
   'http-base-url-suffix': 'medium',
   'http-ambiguous': 'low',
+  // the path has a word where the route has a parameter; only one literal segment agrees; the host is a public one
+  'http-param': 'medium',
+  'http-short-suffix': 'low',
+  'http-public-host': 'low',
+  // service links that are stored in mechanism_edges (lib/links/match.js)
+  'openapi': 'medium',
+  'queue-name': 'high',
+  'queue-pattern': 'medium',
+  'config-name': 'low',
+  'grpc-proto': 'high',
+  'grpc-name': 'medium',
+  'grpc-ambiguous': 'low',
+  'graphql-field': 'medium',
+  'graphql-ambiguous': 'low',
   'same-file-name': 'low',
   'unique-member-name': 'low',
 };

@@ -36,7 +36,7 @@
       "type": "object",
       "additionalProperties": {
         "type": "array",
-        "items": { "type": "string", "enum": ["ts", "java", "kotlin", "swift", "go", "ruby", "objc"] }
+        "items": { "type": "string", "enum": ["ts", "java", "kotlin", "swift", "go", "ruby", "objc", "python"] }
       },
       "description": "Languages extracted in addition to a repo's primary language, keyed by repo name."
     },

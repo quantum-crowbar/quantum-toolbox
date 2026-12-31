@@ -25,13 +25,14 @@ function resolutions(repo, from, to) {
     WHERE a.repo = ? AND a.name = ? AND b.name = ? AND e.type = 'call'`).all(repo, from, to).map(x => x.r);
 }
 
-test('schema v1 tables and metadata exist', () => {
+test('schema v2 tables and metadata exist', () => {
   const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name));
-  for (const t of ['nodes', 'edges', 'edges_suppressed', 'unresolved_calls', 'edge_candidates', 'http_calls',
+  for (const t of ['nodes', 'edges', 'edges_suppressed', 'unresolved_calls', 'edge_candidates', 'offers_uses',
     'repos', 'parse_coverage', 'meta', 'vw_cycles', 'vw_entry_traces']) {
     assert.ok(tables.has(t), `missing table ${t}`);
   }
-  assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get().v, '1');
+  assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'schemaVersion'").get().v, '2');
+  assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'http_calls'").get());
   assert.equal(db.prepare("SELECT value v FROM meta WHERE key = 'lastRunMode'").get().v, 'full');
 });
 

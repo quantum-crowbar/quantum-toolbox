@@ -42,7 +42,7 @@ function mulberry32(a) {
   };
 }
 
-const LANG_BY_EXT = { '.ts': 'ts', '.tsx': 'ts', '.js': 'ts', '.jsx': 'ts', '.java': 'java', '.kt': 'kotlin', '.swift': 'swift', '.go': 'go', '.rb': 'ruby', '.rake': 'ruby', '.m': 'objc', '.mm': 'objc' };
+const LANG_BY_EXT = { '.ts': 'ts', '.tsx': 'ts', '.js': 'ts', '.jsx': 'ts', '.java': 'java', '.kt': 'kotlin', '.swift': 'swift', '.go': 'go', '.rb': 'ruby', '.rake': 'ruby', '.m': 'objc', '.mm': 'objc', '.mjs': 'ts', '.cjs': 'ts', '.mts': 'ts', '.cts': 'ts', '.py': 'python' };
 function langOf(location) {
   const file = location.slice(0, location.lastIndexOf(':'));
   return LANG_BY_EXT[path.extname(file)] || 'other';

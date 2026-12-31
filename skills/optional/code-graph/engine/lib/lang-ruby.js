@@ -2,6 +2,7 @@
 // Ruby extraction (tree-sitter-ruby): classes, modules, methods, Rails and Sinatra routes, Sidekiq workers, Rake tasks.
 const fs = require('node:fs');
 const { dirOf } = require('./registry');
+const links = require('./links');
 const { Parser, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS } = require('./common');
 
 const EXTS = ['.rb', '.rake'];
@@ -206,7 +207,7 @@ function processRubyRepo(repoName, db, ins) {
     const { decls, routes: r } = collectDecls(tree.rootNode, repoName, fp, nid);
     if (decls.length) cv.withNodes++;
     routes.push(...r);
-    perFile.push({ fp, decls });
+    perFile.push({ fp, root: tree.rootNode, decls });
   }
 
   const allDecls = perFile.flatMap(f => f.decls);
@@ -321,6 +322,7 @@ function processRubyRepo(repoName, db, ins) {
     }
   }
   process.stdout.write(` \u2192 ${String(edgeCount).padStart(6)} edges\n`);
+  links.scan({ lang: 'ruby', repoName, db, ins, files: perFile });
   return { nodeCount, edgeCount };
 }
 

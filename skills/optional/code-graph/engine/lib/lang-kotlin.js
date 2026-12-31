@@ -49,8 +49,6 @@ function onDecl(d, fp, repoName, ins, tc) {
   if (d.node.type !== 'function_declaration' || NATIVE_TEST_PATH.test(fp)) return;
   const ftext = d.node.text;
   const head = ftext.slice(0, Math.max(0, ftext.indexOf('fun ')));
-  const rm = /@(GET|POST|PUT|DELETE|PATCH|HEAD)\(\s*"([^"$]+)"/.exec(head);
-  if (rm) ins.httpCall.run(d.id, repoName, rm[1], rm[2], head.trim().slice(0, 160));
   if (d.abstract && /@Binds\b/.test(head) && !/@Into/.test(head)) {
     const params = firstChildOfType(d.node, 'function_value_parameters');
     const prm = params && firstChildOfType(params, 'parameter');

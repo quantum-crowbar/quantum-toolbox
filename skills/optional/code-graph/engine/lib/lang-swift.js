@@ -53,7 +53,7 @@ function isSwiftEntryPoint(d) {
 function onCall(child, name, fp, d, repoName, ins) {
   if (!SWIFT_HTTP_VERBS.has(name) || NATIVE_TEST_PATH.test(fp)) return;
   const reqPath = swiftRequestPath(child);
-  if (reqPath) ins.httpCall.run(d.id, repoName, name.toUpperCase(), reqPath, child.text.slice(0, 160));
+  if (reqPath) ins.link.run(d.id, repoName, 'use', 'http', 'http', name.toUpperCase(), reqPath.startsWith('/') ? reqPath : `/${reqPath}`, null, '[]', child.text.slice(0, 160), `${fp}:${child.startPosition.row + 1}`, 'code');
 }
 
 function processSwiftRepo(repoName, db, ins) {
