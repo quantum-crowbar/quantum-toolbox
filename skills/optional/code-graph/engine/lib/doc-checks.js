@@ -10,6 +10,7 @@
 // Absence is only a contradiction when the search is complete. That rule keeps the engine's own blind spots (languages,
 // frameworks and links it does not extract) off the review lists.
 const { execFileSync } = require('node:child_process');
+const { tierOf } = require('../cg-confidence');
 const path = require('node:path');
 
 const CHECKABLE = ['file', 'command', 'technology', 'setting', 'table', 'column', 'endpoint', 'dependency'];
@@ -364,6 +365,10 @@ function checkEndpoint(repo, { method, path: route }, graph) {
     // The same path with another verb can still be served by a route the extractor missed, so say what was seen.
     return verdict(graph.isCurrent(repo) ? 'contradicted' : 'not-found', `the route exists, but not for ${verb}`, show(exact));
   }
+  // A route whose prefix is set at runtime is stored with `*` in front. The rest has to match in full.
+  const open = routes.filter(r => { const rest = r.norm.replace(/^\/\*/, ''); return /^\/?\*\//.test(r.route_path) && /\/[^/*]/.test(rest) && (wanted === rest || wanted.endsWith(rest)); });
+  const fits = open.filter(r => !verb || anyVerb(r) || r.route_method.toUpperCase() === verb);
+  if (fits.length) return verdict('confirmed', 'route is defined; the start of its path is only known at runtime', show(fits));
   // A gateway or a global prefix often adds segments in front, which the repository does not show.
   const tail = routes.filter(r => r.norm.split('/').filter(s => s && s !== '*').length >= 2 && wanted.endsWith(r.norm));
   if (tail.length) return verdict('not-found', 'a route matches without the leading segments', show(tail));
@@ -379,7 +384,7 @@ function checkEndpoint(repo, { method, path: route }, graph) {
 function checkDependency(repo, { to, via }, graph) {
   if (!graph) return verdict('not-found', 'no code graph; run cg-extract.js first');
   const links = graph.links(repo.name, to).filter(l => !via || l.kind === via.toLowerCase());
-  const strong = links.filter(l => l.resolution !== 'http-ambiguous' && (l.kind !== 'import' || via));
+  const strong = links.filter(l => (l.kind === 'import' ? via : tierOf(l.resolution) !== 'low'));
   const show = list => list.slice(0, 3).map(l => `${repo.name} -> ${to} ${l.kind}: ${l.evidence}`);
   if (strong.length) return verdict('confirmed', 'the code graph has this link', show(strong));
   if (links.length) return verdict('not-found', 'the code graph has only weak evidence for this link', show(links));

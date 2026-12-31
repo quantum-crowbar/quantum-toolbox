@@ -92,11 +92,13 @@ function openGraph() {
   const has = name => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
   const mechanisms = has('mechanism_edges'); const packages = has('cross_repo_dependencies');
   return {
-    routes: repo => db.prepare('SELECT route_method, route_path, location FROM nodes WHERE repo = ? AND route_path IS NOT NULL').all(repo),
+    routes: repo => db.prepare(has('offers_uses')
+      ? "SELECT method AS route_method, name AS route_path, location FROM offers_uses WHERE repo = ? AND role = 'offer' AND kind = 'http' AND name IS NOT NULL"
+      : 'SELECT route_method, route_path, location FROM nodes WHERE repo = ? AND route_path IS NOT NULL').all(repo),
     isCurrent: repo => { const r = db.prepare('SELECT commit_sha FROM repos WHERE name = ?').get(repo.name); return !!r && r.commit_sha === repo.commit; },
     links: (from, to) => [
       ...db.prepare("SELECT type AS kind, resolution, call_site AS evidence FROM edges WHERE from_repo = ? AND to_repo = ? AND is_cross_repo = 1").all(from, to),
-      ...(mechanisms ? db.prepare("SELECT type AS kind, mechanism AS resolution, mechanism || ' ' || COALESCE(evidence, '') || ' ' || COALESCE(location, '') AS evidence FROM mechanism_edges WHERE from_repo = ? AND to_repo = ?").all(from, to) : []),
+      ...(mechanisms ? db.prepare("SELECT type AS kind, resolution, mechanism || ' ' || COALESCE(evidence, '') || ' ' || COALESCE(location, '') AS evidence FROM mechanism_edges WHERE from_repo = ? AND to_repo = ?").all(from, to) : []),
       ...(packages ? db.prepare("SELECT 'import' AS kind, 'import' AS resolution, via_package || ' in ' || COALESCE(sample_file, '') AS evidence FROM cross_repo_dependencies WHERE from_repo = ? AND to_repo = ?").all(from, to) : []),
     ],
     close: () => db.close(),

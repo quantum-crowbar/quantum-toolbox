@@ -132,6 +132,20 @@ test('endpoints and links use the code graph, and a missing link is not a contra
   });
 });
 
+test('a route with a prefix from a setting, and links other than HTTP, confirm a fact', () => {
+  assertVerdicts([
+    ['endpoint', { method: 'PUT', path: '/internal/stock/{id}' }, 'confirmed'],
+    ['endpoint', { method: 'PUT', path: '/stocks/{id}' }, 'contradicted'],
+    ['dependency', { to: 'audit', via: 'queue' }, 'confirmed'],
+    ['dependency', { to: 'audit', via: 'grpc' }, 'not-found'],
+  ], { repos: { shop, audit: { language: 'ts', files: { 'a.ts': "import { Kafka } from 'kafkajs';\nexport async function listen() { const c = new Kafka({} as any).consumer({ groupId: 'a' }); await c.subscribe({ topic: 'stock.saved' }); }\n" } } } }, s => {
+    commit(s.m.repoDir('shop'), {
+      'src/stock.ts': "import express from 'express';\nimport { Kafka } from 'kafkajs';\nconst app = express();\napp.use(process.env.BASE_PATH!, router());\nfunction router() { const r = express.Router(); r.put('/stock/:id', save); return r; }\nfunction save(q: any, s: any) { new Kafka({} as any).producer().send({ topic: 'stock.saved', messages: [] }); }\n",
+    });
+    for (const x of ['cg-extract.js', 'cg-cross-repo.js']) { const r = run(s.m.root, x); assert.equal(r.status, 0, r.stderr); }
+  });
+});
+
 test('a made-up quote and an incomplete claim are rejected', () => {
   const s = setup([['file', { path: 'src/orders.ts' }]]);
   try {

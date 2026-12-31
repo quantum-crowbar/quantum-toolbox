@@ -48,6 +48,11 @@ function findMembers(type, name, tc) {
   return null;
 }
 
+// Whether a type above `type` has this member too. A call through the base may run the override, and shows no edge to it.
+function overridesMember(type, name, tc) {
+  return typeChain(type, tc).slice(1).some(t => (tc.byTypeMember.get(`${t}.${name}`) || []).length > 0);
+}
+
 // Concrete members that override an abstract (interface/protocol) member, found through the subtypes of its owner.
 function implementationsOf(type, name, tc) {
   const bound = tc.binds.get(type);
@@ -71,4 +76,4 @@ function implementationsOf(type, name, tc) {
   return out.slice(0, 8);
 }
 
-module.exports = { typeChain, findField, resolveDep, findReturnType, findMembers, implementationsOf };
+module.exports = { overridesMember, typeChain, findField, resolveDep, findReturnType, findMembers, implementationsOf };

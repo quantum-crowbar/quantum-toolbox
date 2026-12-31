@@ -147,3 +147,19 @@ test('repo state records the commit and the engine hash', () => {
     assert.ok(r.language, r.name);
   }
 });
+
+test('Python: imports, fields, inheritance and overloads', () => {
+  assert.deepEqual(resolutions('pyJobs', 'main', 'open_store'), ['import', 'import']);     // through the package's __init__.py
+  assert.deepEqual(resolutions('pyJobs', 'main', '__init__'), ['same-file']);
+  assert.deepEqual(resolutions('pyJobs', 'main', 'loop'), ['receiver-type']);
+  assert.deepEqual(resolutions('pyJobs', 'step', 'save'), ['receiver-type', 'receiver-type']); // typed parameter, module alias
+  assert.deepEqual(resolutions('pyJobs', 'loop', 'step'), ['receiver-type']);
+  assert.deepEqual(resolutions('pyJobs', 'check', 'check'), ['receiver-type']);
+  assert.deepEqual(resolutions('pyJobs', 'open_store', '__init__'), ['same-file']);            // inherited from Base
+  const targets = db.prepare("SELECT DISTINCT b.location l FROM edges e JOIN nodes b ON b.id = e.to_node WHERE b.repo = 'pyJobs' AND b.name = 'open_store'").all().map(r => r.l);
+  assert.deepEqual(targets, ['jobs/store.py:23']); // the function, not its @overload
+  const reasons = Object.fromEntries(db.prepare("SELECT callee_text c, reason r FROM unresolved_calls WHERE repo = 'pyJobs'").all().map(x => [x.c, x.r]));
+  assert.ok(Object.keys(reasons).every(c => !/save\b(?!")/.test(c)), JSON.stringify(reasons));
+  const dead = db.prepare("SELECT name FROM nodes WHERE repo = 'pyJobs' AND is_dead_code = 1").all().map(r => r.name);
+  assert.deepEqual(dead, []);
+});

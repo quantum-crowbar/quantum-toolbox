@@ -118,3 +118,27 @@ test('a mechanism with code on one side only scores nothing', () => {
     assert.equal(card.serviceLinkCoverage, '0/1 (0%)');
   } finally { one.cleanup(); }
 });
+
+test('links can be sampled for review and are scored apart from calls', () => {
+  assert.equal(run(m.root, 'cg-precision-sample.js', ['draw', '--per-stratum', '30']).status, 0);
+  const p = path.join(m.root, 'code_graph', 'precision-sample.json'), sample = JSON.parse(fs.readFileSync(p, 'utf8'));
+  const drawn = sample.items.filter(i => i.kind === 'link');
+  assert.equal(drawn.length, links.length);
+  assert.ok(drawn.every(i => i.callText), 'the calling line is shown');
+  assert.ok(drawn.filter(i => i.language !== 'openapi').every(i => i.calleeText), 'the line that answers is shown');
+  sample.items.forEach(i => { i.verdict = 'correct'; });
+  drawn[0].verdict = 'incorrect';
+  fs.writeFileSync(p, JSON.stringify(sample));
+  const r = run(m.root, 'cg-precision-sample.js', ['score']);
+  assert.equal(r.status, 0, r.stderr);
+  const scored = JSON.parse(fs.readFileSync(path.join(m.root, 'code_graph', 'stats.json'), 'utf8')).edgePrecisionSample;
+  assert.equal(scored.overall.precision, '100%');
+  assert.equal(scored.serviceLinks.overall.incorrect, 1);
+});
+
+test('reports show the service links and the scorecard', () => {
+  const r = run(m.root, 'cg-reports.js');
+  assert.equal(r.status, 0, r.stderr);
+  const files = fs.readdirSync(m.root, { recursive: true }).filter(f => String(f).endsWith('.md')).map(f => fs.readFileSync(path.join(m.root, String(f)), 'utf8'));
+  assert.ok(files.some(t => /\| kafka \| 3 \| 2 \| 2 \| 2 \|/.test(t)), 'the service link table is missing');
+});

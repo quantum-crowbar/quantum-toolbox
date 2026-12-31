@@ -430,7 +430,7 @@ function main() {
       SELECT from_node, to_node, call_site, from_repo, to_repo FROM edges WHERE is_cross_repo = 1;
   `);
 
-  console.log(`\n  Coverage Scorecard (3.6)`);
+  console.log(`\n  Coverage scorecard`);
   console.log(`  repoCoverage:               ${coverage.repoCoverage}`);
   console.log(`  languageCoverage:           ${coverage.languageCoverage}`);
   console.log(`  ownCallCoverage:            ${coverage.ownCallCoverage}`);

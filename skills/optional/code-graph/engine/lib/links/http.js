@@ -26,7 +26,8 @@ class Routers {
   }
   addMount(file, c) {
     const kw = c.kw.prefix || c.kw.url_prefix || c.args.filter(a => a.k === 'obj').map(o => o.props.prefix)[0];
-    const lead = isStr(c.args[0]) || (c.args.length > 1 && (c.args[0].k === 'id' || c.args[0].k === 'mem') && /^(use|mount|Mount|route)$/.test(c.name) && /^\//.test(this.cx.env.eval(c.args[0], file, c.at).text)) ? c.args[0] : null;
+    const fromSetting = e => { const v = this.cx.env.eval(e, file, c.at); return /^\//.test(v.text) || (/^\*/.test(v.text) && v.hints.some(h => /path|prefix|base|root|url/i.test(h))); };
+    const lead = isStr(c.args[0]) || (c.args.length > 1 && (c.args[0].k === 'id' || c.args[0].k === 'mem') && /^(use|mount|Mount|route)$/.test(c.name) && fromSetting(c.args[0])) ? c.args[0] : null;
     const prefix = kw || lead;
     for (const a of lead ? c.args.slice(1) : c.args) {
       if (!['id', 'mem', 'call'].includes(a.k)) continue;

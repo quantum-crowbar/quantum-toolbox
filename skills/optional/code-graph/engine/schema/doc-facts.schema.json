@@ -36,7 +36,7 @@
               "table": { "type": "string" },
               "method": { "type": "string" },
               "to": { "type": "string", "description": "Repository name of the service that is called." },
-              "via": { "type": "string", "enum": ["http", "queue", "import"] }
+              "via": { "type": "string", "enum": ["http", "queue", "grpc", "graphql", "import"] }
             }
           }
         }

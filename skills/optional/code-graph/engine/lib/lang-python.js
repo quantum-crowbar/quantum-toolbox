@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { dirOf } = require('./registry');
 const { Parser, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, STDLIB_MEMBERS, parseSource, cov, rel, nid, collectFiles, calcTags } = require('./common');
-const { findField, findReturnType, findMembers, implementationsOf } = require('./typing');
+const { findField, findReturnType, findMembers, overridesMember, implementationsOf } = require('./typing');
 const links = require('./links');
 
 const EXTS = ['.py'];
@@ -350,6 +350,7 @@ function processPythonRepo(repoName, db, ins) {
       for (const c of n.namedChildren) walk(c, cur);
     })(data.root, null);
   }
+  for (const d of declById.values()) if (d.className && overridesMember(d.className, d.name, tc)) referenced.add(d.id);
   const get = db.prepare('SELECT tags FROM nodes WHERE id = ?'), set = db.prepare('UPDATE nodes SET tags = ? WHERE id = ?');
   for (const id of referenced) { const r = get.get(id); if (r) set.run(JSON.stringify([...JSON.parse(r.tags), 'referenced']), id); }
 

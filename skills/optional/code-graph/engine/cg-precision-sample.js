@@ -4,7 +4,8 @@
  * Edge precision sample for the code graph.
  *
  *   node scripts/cg-precision-sample.js draw  [--per-stratum 10] [--seed 20261207]
- *       Draws a seeded, stratified random sample of resolved call edges (language x confidence tier)
+ *       Draws a seeded, stratified random sample of resolved call edges (language x confidence tier) and of links
+ *       between services (mechanism x confidence tier, needs cg-cross-repo.js to have run)
  *       into code_graph/precision-sample.json with `verdict: null` for each item. Each item carries the
  *       call line from source and the callee it was resolved to, so a reviewer can judge it.
  *
@@ -21,6 +22,7 @@ const fs = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
 const { tierOf } = require('./cg-confidence');
 const cgConfig = require('./lib/config');
+const { dirOf } = require('./lib/registry');
 
 const ROOT = cgConfig.root;
 const DB_PATH = cgConfig.dbPath;
@@ -53,9 +55,25 @@ function sourceLine(repo, location) {
   const i = location.lastIndexOf(':');
   const file = location.slice(0, i); const line = Number(location.slice(i + 1));
   try {
-    const lines = fs.readFileSync(path.join(ROOT, 'code', repo, file), 'utf8').split('\n');
+    const lines = fs.readFileSync(path.join(dirOf(repo), file), 'utf8').split('\n');
     return lines.slice(Math.max(0, line - 1), line + 2).map(l => l.trim()).join(' ').slice(0, 260);
   } catch { return null; }
+}
+
+// Links between services, in the shape of the call edges: `lang` holds the mechanism.
+function serviceLinks(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'mechanism_edges'").get()) return [];
+  const http = db.prepare(`
+    SELECT 'h' || e.id id, e.from_repo repo, e.resolution, substr(e.call_site, 1, instr(e.call_site, ' ') - 1) site, f.qualified_name from_name, f.location from_loc,
+           t.qualified_name || ' ' || COALESCE(t.route_method, '') || ' ' || COALESCE(t.route_path, '') to_name, t.location to_loc, t.repo to_repo, 'http' lang
+    FROM edges e JOIN nodes f ON f.id = e.from_node JOIN nodes t ON t.id = e.to_node WHERE e.type = 'http' AND e.is_cross_repo = 1`).all();
+  const other = db.prepare(`
+    SELECT 'm' || m.id id, m.from_repo repo, m.to_repo, m.resolution, m.mechanism lang, m.location, m.evidence, f.qualified_name fq, t.qualified_name tq
+    FROM mechanism_edges m LEFT JOIN nodes f ON f.id = m.from_node LEFT JOIN nodes t ON t.id = m.to_node`).all().map(m => {
+    const [from, to] = m.location.split(' -> '), cut = (s, repo) => (s.startsWith(`${repo}/`) ? s.slice(repo.length + 1) : '');
+    return { ...m, site: cut(from, m.repo), from_name: m.fq || '(file)', from_loc: cut(from, m.repo), to_name: `${m.tq || ''} ${(/`(.*)`/.exec(m.evidence) || [])[1] || ''}`.trim(), to_loc: cut(to, m.to_repo) };
+  });
+  return [...http, ...other].map(r => ({ ...r, tier: tierOf(r.resolution), link: true }));
 }
 
 function draw() {
@@ -76,6 +94,11 @@ function draw() {
     if (!strata.has(key)) strata.set(key, []);
     strata.get(key).push({ ...r, lang, tier });
   }
+  for (const r of serviceLinks(db)) {
+    const key = `link:${r.lang}|${r.tier}`;
+    if (!strata.has(key)) strata.set(key, []);
+    strata.get(key).push(r);
+  }
   const items = [];
   // Edges reviewed in the previous sample that still exist stay in the sample (they were drawn at random); the rest of each stratum is topped up from a seeded shuffle.
   const edgeKey = it => `${it.caller}|${it.callSite}|${it.callee}`;
@@ -95,6 +118,7 @@ function draw() {
         callSite: `${r.repo}/${r.site}`,
         callText: sourceLine(r.repo, r.site),
         callee: `${r.to_name} (${r.to_repo}/${r.to_loc})`,
+        ...(r.link ? { kind: 'link', calleeText: sourceLine(r.to_repo, r.to_loc) } : {}),
         verdict: null, note: null,
       });
     }
@@ -106,9 +130,9 @@ function draw() {
     if (p) { it.verdict = p.verdict; it.note = p.note; reused++; }
   }
   fs.writeFileSync(SAMPLE_PATH, JSON.stringify({ seed: Number(opt('seed', 20261207)), perStratum: per, drawnAt: new Date().toISOString(), items }, null, 2));
-  console.log(`${reused} verdicts carried over from the previous sample; ${items.length - reused} edges need review.`);
-  console.log(`Drew ${items.length} edges from ${strata.size} strata into ${path.relative(ROOT, SAMPLE_PATH)}`);
-  for (const [k, l] of [...strata.entries()].sort()) console.log(`  ${k.padEnd(22)} ${String(l.length).padStart(7)} edges in stratum`);
+  console.log(`${reused} verdicts carried over from the previous sample; ${items.length - reused} edges and links need review.`);
+  console.log(`Drew ${items.length} edges and links from ${strata.size} strata into ${path.relative(ROOT, SAMPLE_PATH)}`);
+  for (const [k, l] of [...strata.entries()].sort()) console.log(`  ${k.padEnd(22)} ${String(l.length).padStart(7)} in stratum`);
 }
 
 function bucket() { return { n: 0, correct: 0, incorrect: 0, unclear: 0 }; }
@@ -122,8 +146,18 @@ function score() {
   const overall = bucket(); const byLanguage = {}; const byTier = {}; const byResolution = {};
   let pending = 0;
   const strata = {};
+  // Links between services are scored apart: they are far fewer than calls and fail for other reasons.
+  const links = { overall: bucket(), byMechanism: {}, byResolution: {} };
   for (const it of sample.items) {
     if (!['correct', 'incorrect', 'unclear'].includes(it.verdict)) { pending++; continue; }
+    if (it.kind === 'link') {
+      for (const [map, key] of [[links.byMechanism, it.language], [links.byResolution, it.resolution]]) {
+        if (!map[key]) map[key] = bucket();
+        map[key].n++; map[key][it.verdict]++;
+      }
+      links.overall.n++; links.overall[it.verdict]++;
+      continue;
+    }
     for (const [map, key] of [[byLanguage, it.language], [byTier, it.tier], [byResolution, it.resolution]]) {
       if (!map[key]) map[key] = bucket();
       map[key].n++; map[key][it.verdict]++;
@@ -146,6 +180,7 @@ function score() {
     method: `Random sample of ${overall.n} resolved call edges, stratified by language and confidence tier (seed ${sample.seed}, up to ${sample.perStratum} per stratum), reviewed by reading the call line against the resolved callee. This is a review, not a compiler check; strata are sampled equally, so the unweighted overall figure over-represents small strata; the weighted figure scales each stratum by its edge count.`,
     overall: finish(overall), weightedPrecision: `${Math.round(wCorrect / wTotal * 100)}%`, byLanguage: fin(byLanguage), byTier: fin(byTier), byResolution: fin(byResolution),
   };
+  if (links.overall.n) result.serviceLinks = { overall: finish(links.overall), byMechanism: fin(links.byMechanism), byResolution: fin(links.byResolution) };
   const stats = JSON.parse(fs.readFileSync(STATS_PATH, 'utf8'));
   stats.edgePrecisionSample = result;
   fs.writeFileSync(STATS_PATH, JSON.stringify(stats, null, 2));
@@ -155,7 +190,7 @@ function score() {
     cg.additionalStats = Object.assign(cg.additionalStats || {}, { edgePrecisionSample: result });
     fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 4) + '\n');
   }
-  console.log(JSON.stringify({ overall: result.overall, byTier: result.byTier, byLanguage: result.byLanguage }, null, 1));
+  console.log(JSON.stringify({ overall: result.overall, byTier: result.byTier, byLanguage: result.byLanguage, serviceLinks: result.serviceLinks }, null, 1));
 }
 
 if (mode === 'draw') draw();

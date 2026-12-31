@@ -854,7 +854,7 @@ function main() {
       'unresolved_calls.reason uses the quantum-toolbox required closed enum ' +
         '(external-package | missing-repo | dynamic | type-alias) — see edgeResolutionCoverage ' +
         'and unresolvedByReason above for the honest, per-language breakdown; the blended ' +
-        'resolveRate alone is not sufficient to judge coverage quality (3.6).',
+        'resolveRate alone is not sufficient to judge coverage quality.',
       `Java (${reposOf('java')}) uses same-file + repo-wide-heuristic resolution plus ` +
         'receiver typing; no classpath/DI-container-based cross-file resolution (e.g. @Autowired, Spring ' +
         'bean wiring) — lower precision expected on DI-heavy repos. ' +

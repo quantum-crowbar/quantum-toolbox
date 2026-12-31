@@ -226,4 +226,66 @@ func main() {
 `,
     },
   },
+  pyJobs: {
+    language: 'python',
+    files: {
+      'requirements.txt': 'requests==2.32.0\n',
+      'jobs/__init__.py': 'from .store import open_store\n',
+      'jobs/store.py': `from typing import overload
+
+class Base:
+    def __init__(self, path):
+        self.path = path
+
+    def save(self, row):
+        return self.check(row)
+
+    def check(self, row):
+        return row
+
+class Store(Base):
+    def check(self, row):
+        return super().check(row)
+
+    @property
+    def size(self):
+        return 0
+
+@overload
+def open_store(path: str) -> Store: ...
+def open_store(path=None):
+    return Store(path)
+`,
+      'jobs/run.py': `import json
+import jobs
+from jobs import open_store
+from jobs.store import Store
+from . import store as st
+
+class Worker:
+    def __init__(self, store: Store):
+        self.store = store
+        self.own = st.Store("own")
+
+    def step(self, cache, rows):
+        self.store.save(rows)
+        self.own.save(rows)
+        cache.get("save")
+        rows.append(json.dumps(rows))
+        for row in rows:
+            row.launch()
+
+    async def loop(self):
+        await self.step({}, [])
+
+def main():
+    jobs.open_store("a")
+    with_default = Worker(open_store("b"))
+    with_default.loop()
+
+if __name__ == "__main__":
+    main()
+`,
+    },
+  },
 };

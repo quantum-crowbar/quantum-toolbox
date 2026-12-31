@@ -5,7 +5,7 @@ const TSX = require('tree-sitter-typescript').tsx;
 const path = require('node:path');
 const fs = require('node:fs');
 const { Parser, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, classifyMemberReason, STDLIB_MEMBERS, parseSource, cov, rel, nid, collectFiles, countDecisionNodes, isInsideConditional, calcTags, firstChildOfType } = require('./common');
-const { findField, findReturnType, findMembers, implementationsOf } = require('./typing');
+const { findField, findReturnType, findMembers, implementationsOf, overridesMember } = require('./typing');
 const { SOURCE_EXTS, createResolver } = require('./ts-modules');
 const { dirOf } = require('./registry');
 const links = require('./links');
@@ -964,6 +964,7 @@ function processTsRepo(repoName, db, ins) {
     })(data.root, { isModule: true, node: data.root, className: null });
   }
 
+  for (const d of declById.values()) if (d.className && d.name !== 'constructor' && overridesMember(d.className, d.name, tsTc)) referenced.add(d.id);
   const tagUpdate = db.prepare('UPDATE nodes SET tags = ? WHERE id = ?');
   const tagsOf = db.prepare('SELECT tags FROM nodes WHERE id = ?');
   for (const id of referenced) { const r = tagsOf.get(id); if (r) tagUpdate.run(JSON.stringify([...new Set([...JSON.parse(r.tags), 'referenced'])]), id); }
