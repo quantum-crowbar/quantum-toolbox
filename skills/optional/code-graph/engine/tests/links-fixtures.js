@@ -181,4 +181,98 @@ public class ReviewController {
     'build.gradle.kts': 'dependencies { implementation("com.squareup.retrofit2:retrofit:2.9.0") }\n',
     'src/main/kotlin/x/Api.kt': 'package x\nimport retrofit2.http.GET\nimport retrofit2.http.Path\ninterface LoyaltyApi {\n  @GET("rest/members/{id}/points") suspend fun points(@Path("id") id: String): Points\n}\n',
   } },
+  // ─── Mobile apps and a Rails service with nested, shared and split routes ───
+  community: { language: 'ruby', files: {
+    'Gemfile': "gem 'rails'\n",
+    'config/routes.rb': `Rails.application.routes.draw do
+  concern :flaggable do
+    member { post :flag }
+  end
+  namespace :admin do
+    resources :posts, only: :index
+  end
+  get '/old', to: redirect('/new')
+  draw(:api)
+end
+`,
+    'config/routes/api.rb': `namespace :api do
+  scope path: 'v2', module: :v2 do
+    resources :posts, only: %i(index show update), concerns: :flaggable do
+      resource :pin, only: [:create, :destroy]
+      get :recent, on: :collection
+      scope module: :posts do
+        resources :replies, only: :index, controller: :post_replies
+      end
+    end
+    with_options only: [:index] do
+      resources :badges, path: 'badge-list'
+    end
+    match 'sync', via: [:get, :post], to: 'sync#run'
+  end
+end
+`,
+    'app/controllers/api/v2/posts_controller.rb': "class Api::V2::PostsController\n  def index; end\n  def show; end\n  def flag; end\nend\n",
+    'app/controllers/api/v2/pins_controller.rb': "module Api\n  module V2\n    class PinsController\n      def create; end\n    end\n  end\nend\n",
+  } },
+  ios: { language: 'swift', extra: ['objc'], files: {
+    'App/Api.swift': `import Foundation
+let url = URL(string: "https://elsewhere.example/api/v2/badge-list")!
+enum Api {
+  static func root(host: String) -> URL { return URL(string: "https://" + host + "/api/v2/")! }
+  static func post(host: String, id: String) -> URL {
+    let part = "posts/" + id
+    return root(host: host).appendingPathComponent(part)
+  }
+}
+class Client {
+  func pin(host: String, id: String) async throws {
+    var request = URLRequest(url: Api.post(host: host, id: id).appendingPathComponent("pin"))
+    request.httpMethod = "POST"
+    let (data, _) = try await URLSession.shared.data(for: request)
+  }
+  func badges() { AF.request("\\(Config.host)/api/v2/badge-list", method: .get).response { r in print(r) } }
+  func flag(id: String) { api.post("/api/v2/posts/\\(id)/flag") }
+  func any(url: URL) { let r = URLRequest(url: url); run(r) }
+  func cached(id: String) { cache.get("posts") }
+}
+`,
+    'App/PostsTarget.swift': `import Moya
+enum PostsTarget { case list, one(id: String), change(id: String) }
+extension PostsTarget: TargetType {
+  var baseURL: URL { URL(string: "https://community/api/v2")! }
+  var path: String {
+    switch self {
+    case .list: return "/posts"
+    case .one(let id), .change(let id): return "/posts/\\(id)"
+    }
+  }
+  var method: Moya.Method {
+    switch self {
+    case .change: return .patch
+    default: return .get
+    }
+  }
+}
+struct Menu { let path = "/api/v2/posts"; let title = "x" }
+`,
+  } },
+  'ios-legacy': { language: 'objc', files: {
+    'Api.m': `#define SYNC @"/api/v2/sync"
+@implementation Api
+- (void)sync { [self.manager POST:SYNC parameters:nil success:nil failure:nil]; }
+- (void)replies:(NSString *)pid {
+  NSString *path = [NSString stringWithFormat:@"%@/api/v2/posts/%@/replies", self.host, pid];
+  NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:path]];
+  [self run:req];
+}
+@end
+`,
+  } },
+  android: { language: 'java', files: {          // one class for each request
+    'app/ApiRequest.java': 'package x;\npublic abstract class ApiRequest<T> {\n  public ApiRequest(HttpMethod m, String path) { }\n  protected String getPathPrefix() { return "/api/v2"; }\n}\n',
+    'app/GetPosts.java': 'package x;\npublic class GetPosts extends ApiRequest<Post> {\n  public GetPosts() { super(HttpMethod.GET, "/posts"); }\n}\n',
+  } },
+  'android-kt': { language: 'kotlin', files: {   // the prefix is not known, so other calls of the app decide between /admin and /api/v2
+    'app/Requests.kt': 'package x\nclass Posts : CommunityRequest<Post>(Method.GET, "/posts")\nclass Flag(id: String) : CommunityRequest<Post>(Method.POST, "/posts/$id/flag")\nclass Recent : CommunityRequest<Post>(Method.GET, "/posts/recent")\nclass Word : CommunityRequest<Post>(Method.GET, "/oauth/recent")\n',
+  } },
 };

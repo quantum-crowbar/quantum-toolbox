@@ -10,6 +10,7 @@ const { Env, dotted } = require('./env');
 const { loadConfig } = require('./config-values');
 const { findSpecs, parseProto, parseOpenapi } = require('./specs');
 const http = require('./http');
+const apple = require('./apple');
 const messaging = require('./messaging');
 const rpc = require('./rpc');
 
@@ -136,7 +137,7 @@ function scan({ lang, repoName, db, ins, files, resolveModule }) {
     },
     spec: () => {},
   };
-  http.run(cx);
+  if (lang === 'swift' || lang === 'objc') apple.run(cx); else http.run(cx);
   messaging.run(cx);
   rpc.grpc(cx);
   rpc.graphql(cx);

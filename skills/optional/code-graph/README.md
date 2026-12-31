@@ -127,20 +127,22 @@ See [workflows.md](workflows.md) for the full pre-flight check procedure.
 
 ## Tooling by Language
 
-The engine extracts with tree-sitter only (no type-aware backends), for uniform coverage across languages; resolution quality comes from receiver typing and per-edge confidence labels. The table below governs languages the engine does not cover and projects that opt out of it.
+The engine extracts with tree-sitter only (no type-aware backends), for uniform coverage across languages; resolution quality comes from receiver typing and per-edge confidence labels.
 
-| Language | Extractor | Fallback |
-|----------|-----------|----------|
-| TypeScript / JS | `tree-sitter-typescript` | AI-driven AST reading |
-| Python | `tree-sitter-python` | AI-driven extraction |
-| Java | `tree-sitter-java` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Kotlin | `tree-sitter-kotlin` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Swift | `tree-sitter-swift` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Objective-C | `tree-sitter-objc` (npm, syntax-only, no build needed) | AI-driven extraction |
-| Go | `tree-sitter-go` | AI-driven extraction |
-| C# | `tree-sitter-c-sharp` | AI-driven extraction |
-| Ruby | `tree-sitter-ruby` | AI-driven extraction |
-| Any other language with a maintained grammar | `tree-sitter-<lang>` | AI-only extraction |
+**The engine has its own extractor for:**
+
+| Language | Grammar (npm, syntax only, no build needed) |
+|----------|---------------------------------------------|
+| TypeScript / JavaScript | `tree-sitter-typescript` |
+| Python (new in 3.5) | `tree-sitter-python`, exactly 0.23.4 |
+| Java | `tree-sitter-java` |
+| Kotlin | `tree-sitter-kotlin` |
+| Swift | `tree-sitter-swift` |
+| Objective-C | `tree-sitter-objc` |
+| Go | `tree-sitter-go` |
+| Ruby | `tree-sitter-ruby` |
+
+**The engine does not cover** C#, PHP, Rust, C++, Dart, Scala and others. For those, and for projects that opt out of the engine, an agent uses the matching `tree-sitter-<lang>` grammar (for example `tree-sitter-c-sharp`), and AI-only extraction if there is none. The scorecard lists these languages as gaps.
 
 **Selection order**: the matching tree-sitter grammar (install it if missing rather than skipping straight to
 AI) → AI-driven extraction only if no grammar exists or extraction fails. **Type-aware tools are out of scope by

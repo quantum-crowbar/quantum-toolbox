@@ -21,7 +21,7 @@ class Builder {
     this.lang = LANGS[lang];
     this.root = root;
     this.cache = new Map();
-    this.out = { calls: [], assigns: [], fns: [], classes: [], annos: [], imports: [], strings: [] };
+    this.out = { calls: [], assigns: [], fns: [], classes: [], annos: [], imports: [], strings: [], props: [] };
   }
   expr(n) {
     if (!n) return other(null);
@@ -51,9 +51,10 @@ class Builder {
     return f;
   }
   anno(name, argsKw, target) { this.out.annos.push({ name, args: argsKw.args, kw: argsKw.kw, target }); }
-  assign(name, value, node, cls = null) { this.out.assigns.push({ name, value, at: node.startIndex, cls }); }
+  assign(name, value, node, cls = null) { this.out.assigns.push({ name, value, at: node.startIndex, end: node.endIndex, cls }); }
   // What a function gives back, for small helpers such as `func topic() string { return os.Getenv("TOPIC") }`
   returnsOf(f) {
+    if (this.lang.returns) return this.lang.returns(f, this);
     const body = f.node.childForFieldName('body') || f.node.namedChildren.find(c => c.type === 'function_body') || f.node;
     if (/^(arrow_function|function_body)$/.test(f.node.type === 'arrow_function' ? f.node.type : body.type) && body.type !== 'statement_block') {
       const direct = body.type === 'function_body' ? body.namedChildren[0] : body;
@@ -207,7 +208,7 @@ const LANGS = {
 
   // ─── Java ──────────────────────────────────────────────────────────────────
   java: {
-    callTypes: new Set(['method_invocation', 'object_creation_expression']),
+    callTypes: new Set(['method_invocation', 'object_creation_expression', 'explicit_constructor_invocation']),
     expr(n, b) {
       switch (n.type) {
         case 'string_literal': return str(n.text.startsWith('"""') ? n.text.slice(3, -3) : n.text.slice(1, -1));
@@ -224,6 +225,7 @@ const LANGS = {
         case 'lambda_expression': case 'method_reference': return { k: 'fn', node: n };
         case 'annotation': case 'marker_annotation': return b.call(n, { name: n.childForFieldName('name').text.split('.').pop(), ...javaAnnoArgs(n, b) });
         case 'method_invocation': return b.call(n, { name: n.childForFieldName('name').text, recv: n.childForFieldName('object') ? b.expr(n.childForFieldName('object')) : null, ...b.args(n.childForFieldName('arguments'), () => null) });
+        case 'explicit_constructor_invocation': return b.call(n, { name: n.namedChild(0).text, isNew: true, ...b.args(child(n, 'argument_list'), () => null) });
         case 'object_creation_expression': return b.call(n, { name: n.childForFieldName('type').text.replace(/<.*$/s, ''), isNew: true, ...b.args(n.childForFieldName('arguments'), () => null) });
         default: return null;
       }
@@ -265,9 +267,10 @@ const LANGS = {
 
   // ─── Kotlin ────────────────────────────────────────────────────────────────
   kotlin: {
-    callTypes: new Set(['call_expression']),
+    callTypes: new Set(['call_expression', 'constructor_invocation']),
     expr(n, b) {
       switch (n.type) {
+        case 'constructor_invocation': return n.parent && n.parent.type === 'delegation_specifier' ? b.call(n, { name: 'super', isNew: true, ...b.args(child(n, 'value_arguments'), kotlinNamed) }) : null;
         case 'string_literal': case 'multi_line_string_literal': {
           const parts = n.namedChildren.map(c => (c.type === 'interpolated_expression' ? b.expr(c.namedChild(0)) : c.type === 'interpolated_identifier' ? { k: 'id', name: c.text } : c.text.replace(/\\\$/g, '$')));
           return str(...parts);
@@ -499,6 +502,8 @@ const LANGS = {
     },
   },
 };
+
+Object.assign(LANGS, require('./ir-apple')({ str, concat, child }));
 
 function javaAnnoArgs(a, b) {
   return b.args(a.childForFieldName('arguments'), x => (x.type === 'element_value_pair' ? [x.childForFieldName('key').text, x.childForFieldName('value')] : null));

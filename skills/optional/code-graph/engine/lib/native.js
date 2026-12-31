@@ -1,5 +1,5 @@
 'use strict';
-// Engine shared by the Kotlin and Swift extractors; language specifics arrive as hooks (recoverParse, onDecl, onCall).
+// Engine shared by the Kotlin and Swift extractors; language specifics arrive as hooks (recoverParse, onDecl).
 const fs = require('node:fs');
 const { Parser, REPO_EXCLUDE_PREFIXES, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS, classifyMemberReason, STDLIB_MEMBERS, parseSource, cov, rel, nid, collectFiles, countDecisionNodes, isInsideConditional, calcTags, firstChildOfType } = require('./common');
 const { findField, resolveDep, findReturnType, findMembers, implementationsOf } = require('./typing');
@@ -469,7 +469,6 @@ function processCLikeRepo(repoName, db, ins, opts) {
               // before the typed and repo-wide name fallbacks.
               let targets = [], cands = null, typedMiss = null;
               const isMember = !!(callee && callee.type === 'navigation_expression');
-              if (opts.onCall && isMember) opts.onCall(child, name, fp, d, repoName, ins);
               if (isSelfReceiver && d.className) {
                 const same = byNameAnywhere.get(`${d.className}.${name}`);
                 if (same && same.length === 1) targets = [{ id: same[0], how: 'same-class' }];

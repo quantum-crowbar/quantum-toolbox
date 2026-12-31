@@ -62,7 +62,7 @@ function pathMatch(use, offer, allowPrefix) {
     const a = align(use, offer);
     if (a) return { ...a, open: false };
     // the service is known, so a prefix added by a gateway or ingress may be ignored
-    if (allowPrefix && u.length > o.length && literals(o)) { const b = align(u.slice(u.length - o.length), o); return b && { ...b, open: true }; }
+    if (allowPrefix && u.length > o.length && literals(o) && !u.slice(0, u.length - o.length).includes('*')) { const b = align(u.slice(u.length - o.length), o); return b && { ...b, open: true }; }
     return null;
   }
   const n = uOpen && !oOpen ? u.length : (oOpen && !uOpen ? o.length : Math.min(u.length, o.length));
@@ -71,7 +71,26 @@ function pathMatch(use, offer, allowPrefix) {
   return a && { ...a, open: true };
 }
 
-function matchHttp(u, offers, dir, byRepo) {
+// A caller that leaves the start of its addresses open (`*/accounts/:id`) usually has one base for all of them. Each open call
+// votes for the starts it could have, so `/api/v1` wins over `/admin` when both offer `/accounts/:id`.
+function voteBases(uses, byLast) {
+  const votes = new Map();
+  for (const u of uses) {
+    const segs = u.name ? segments(u.name) : [];
+    if (segs[0] !== '*') continue;
+    const seen = new Set();
+    for (const o of byLast(segs)) {
+      if (o.method !== u.method && o.method !== 'ALL' && u.method !== 'ALL') continue;
+      const m = pathMatch(segs, o.segs);
+      if (m && m.fit) seen.add(baseOf(u, o, segs));
+    }
+    for (const k of seen) votes.set(k, (votes.get(k) || 0) + 1);
+  }
+  return (u, o, segs) => votes.get(baseOf(u, o, segs)) || 0;
+}
+const baseOf = (u, o, segs) => `${u.repo} ${o.repo} /${o.segs.slice(0, Math.max(0, o.segs.length - segs.length + 1)).join('/')}`;
+
+function matchHttp(u, offers, dir, byRepo, votes) {
   if (!u.name) {
     // The whole address comes from a setting. When the setting's name points at one service, the call is linked to the
     // service, and to a route only when that service has a single one for the method.
@@ -90,6 +109,8 @@ function matchHttp(u, offers, dir, byRepo) {
       if (o.method !== u.method && o.method !== 'ALL' && u.method !== 'ALL') continue;
       const m = pathMatch(segs, o.segs, allowPrefix);
       if (!m) continue;
+      // With an open start, a word in the place of a parameter, or a start that itself holds a parameter, is a coincidence.
+      if (segs[0] === '*' && !target && ((m.guessed && m.fit < 2) || o.segs.slice(1, Math.max(1, o.segs.length - segs.length + 1)).includes('*'))) continue;
       const score = m.fit * 4 + (m.guessed ? 0 : 2) + (m.open ? 0 : 1);
       if (top === null || score > top) { top = score; best = []; }
       if (score === top) best.push({ o, m });
@@ -104,6 +125,7 @@ function matchHttp(u, offers, dir, byRepo) {
   const { fit, open, guessed } = best[0].m;
   const known = segs.filter(s => !s.includes('*'));
   if (!direct && (!fit || known.every(s => GENERIC.has(s)))) return { status: isPublicHost(u.host) ? 'external' : 'no-offer' };
+  if (segs[0] === '*' && best.length > 1) { const top = Math.max(...best.map(b => votes(u, b.o, segs))); best = best.filter(b => votes(u, b.o, segs) === top); }
   // A relative path that the repo serves itself is a call to itself.
   const own = best.filter(b => b.o.repo === u.repo);
   if (own.length && !direct) best = own;
@@ -183,6 +205,7 @@ function run(db, { repos, serviceHosts = {}, log = () => {} }) {
   const insEdge = db.prepare(`INSERT INTO edges (from_node, to_node, type, call_site, from_repo, to_repo, is_cross_repo, is_async, resolution) VALUES (?, ?, 'http', ?, ?, ?, ?, 0, ?)`);
   const insMech = db.prepare('INSERT INTO mechanism_edges (from_repo, to_repo, type, mechanism, evidence, location, from_node, to_node, resolution, confidence) VALUES (?,?,?,?,?,?,?,?,?,?)');
   const setStatus = db.prepare('UPDATE offers_uses SET status = ? WHERE id = ?');
+  const votes = voteBases(of('use', 'http'), byLast);
   const used = new Set();
   const protoPkgs = new Map();
   for (const d of of('define', 'grpc')) { if (!protoPkgs.has(d.name)) protoPkgs.set(d.name, new Set()); protoPkgs.get(d.name).add(d.host || ''); }
@@ -196,8 +219,8 @@ function run(db, { repos, serviceHosts = {}, log = () => {} }) {
     let r;
     if (u.kind === 'http') {
       const target = u.name ? segments(u.name) : [];
-      r = matchHttp(u, byLast(target), dir, byRepo);
-      if (r.status === 'no-offer' && documented.length) { const d = matchHttp(u, docByLast(target), dir, byRepo); if (d.hits && d.status === 'linked') r = { ...d, how: 'openapi' }; }
+      r = matchHttp(u, byLast(target), dir, byRepo, votes);
+      if (r.status === 'no-offer' && documented.length) { const d = matchHttp(u, docByLast(target), dir, byRepo, votes); if (d.hits && d.status === 'linked') r = { ...d, how: 'openapi' }; }
     } else if (u.kind === 'queue') r = matchQueue(u, queueOffers, binds);
     else if (u.kind === 'grpc') r = matchNamed(u, grpcOffers, protoPkgs.has(u.name) && protoPkgs.get(u.name).size === 1 ? 'grpc-proto' : null, 'grpc-name', 'grpc-ambiguous');
     else r = matchNamed(u, gqlOffers, null, 'graphql-field', 'graphql-ambiguous');

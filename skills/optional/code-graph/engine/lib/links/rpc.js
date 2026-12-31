@@ -39,6 +39,8 @@ function grpc(cx) {
         if (/^new(Blocking|Future|BlockingV2)?Stub$/.test(c.name) && (m = /(\w+)Grpc$/.exec(dotted(c.recv) || ''))) { use(m[1], c); continue; }
         if ((m = /^(\w+)CoroutineStub$/.exec(c.name))) { use(m[1], c); continue; }
       }
+      // grpc-swift: Shop_Inventory_V1_InventoryAsyncClient(channel: c)
+      if (file.lang === 'swift' && (c.kw.channel || c.kw.wrapping) && (m = /^(?:\w*_)?([A-Z]\w*?)(?:Async|NIO)?Client$/.exec(c.name))) { use(m[1], c); continue; }
       if (file.lang === 'ruby' && c.name === 'new' && c.recv && c.recv.k === 'mem' && c.recv.name === 'Stub') { use(c.recv.obj.name, c); continue; }
       if (file.lang === 'ts') {
         if (c.name === 'addService' && c.args[0]) { const d = (dotted(c.args[0]) || '').split('.').filter(x => x !== 'service'); const n = (d.pop() || '').replace(/Service$/, s => (known.has(d.join() + s) ? s : 'Service')); offer(known.has(n) ? n : (known.has(n.replace(/Service$/, '')) ? n.replace(/Service$/, '') : n), c); continue; }

@@ -3,8 +3,8 @@
 // and the usual ways to build a string. What is only known at runtime becomes `*`, and the names met on the way are kept as
 // hints ("ORDERS_URL"), because they often say which service is meant.
 const ENV_READERS = new Set(['getenv', 'Getenv', 'LookupEnv', 'getProperty', 'env', 'config', 'require', 'getOrThrow', 'fetch', 'get', 'GetString', 'getString', 'property', 'getRequiredProperty', 'mustGetenv', 'getEnv', 'GetEnv']);
-const PASS_THROUGH = new Set(['URI', 'URL', 'create', 'parse', 'toString', 'String', 'str', 'valueOf', 'fromUriString', 'fromHttpUrl', 'toUriString', 'build', 'expand', 'encode', 'newURI', 'from', 'asList', 'List', 'of', 'singletonList', 'listOf', 'Url', 'trim', 'strip', 'toURL', 'freeze', 'to_s', 'baseUrl', 'format', 'Sprintf', 'NewStringPtr', 'StringPtr', 'Ptr']);
-const FORMATTERS = new Set(['format', 'Sprintf', 'sprintf', 'formatted']);
+const PASS_THROUGH = new Set(['URI', 'URL', 'create', 'parse', 'toString', 'String', 'str', 'valueOf', 'fromUriString', 'fromHttpUrl', 'toUriString', 'build', 'expand', 'encode', 'newURI', 'from', 'asList', 'List', 'of', 'singletonList', 'listOf', 'Url', 'trim', 'strip', 'toURL', 'freeze', 'to_s', 'baseUrl', 'format', 'Sprintf', 'URLWithString', 'fileURLWithPath', 'URLRequest', 'URLComponents', 'componentsWithString', 'absoluteString', 'NewStringPtr', 'StringPtr', 'Ptr']);
+const FORMATTERS = new Set(['stringWithFormat', 'initWithFormat', 'format', 'Sprintf', 'sprintf', 'formatted']);
 
 const dotted = e => {
   if (!e) return null;
@@ -50,7 +50,7 @@ class Env {
   }
   // The value a name has at a position: the last assignment before it in the same function, else one outside any function.
   valueOf(name, file, at) {
-    const list = file.byName.get(name) || [];
+    const list = (file.byName.get(name) || []).filter(a => !(a.at < at && at < a.end)); // `url = url + "/x"` reads the earlier url
     const scope = enclosing(file, at);
     let best = null;
     for (let s = scope; s; s = s.parent) { for (const a of list) if (a.scope === s && a.at <= at) best = a; if (best) return best.value; if (s.params.includes(name)) return null; }
@@ -62,7 +62,8 @@ class Env {
   // -> { text, hints } where unknown parts are `*`
   eval(e, file, at, depth = 0) {
     const star = (...hints) => ({ text: '*', hints: hints.filter(Boolean) });
-    if (!e || depth > 8) return star();
+    if (depth === 0) this.steps = 0;
+    if (!e || depth > 8 || ++this.steps > 4000) return star();
     switch (e.k) {
       case 'str': {
         let text = ''; const hints = [];
@@ -75,6 +76,7 @@ class Env {
       }
       case 'or': { const hints = []; for (const x of e.items) { const v = this.eval(x, file, at, depth + 1); if (!/^\**$/.test(v.text)) return { text: v.text, hints: [...hints, ...v.hints] }; hints.push(...v.hints); } return star(...hints); }
       case 'id': case 'mem': {
+        if (e.k === 'mem' && /^(rawValue|absoluteString|absoluteURL)$/.test(e.name)) return this.eval(e.obj, file, at, depth + 1);
         const name = dotted(e);
         if (!name) return e.k === 'mem' && e.obj.k === 'call' && /^(url|uri|href)$/i.test(e.name) ? this.eval(e.obj, file, at, depth + 1) : star(e.name);
         const short = name.replace(/^(this|self|cls|@)\.?/, '');
@@ -83,6 +85,7 @@ class Env {
         const local = this.valueOf(short, file, at);
         if (local && local.k !== 'typed') { const v = this.eval(local, file, local.at || at, depth + 1); return { text: v.text, hints: [short, ...v.hints] }; }
         const last = short.split('.').pop();
+        for (let s = enclosing(file, at); s; s = s.parent) if (s.params.includes(short)) return star(last); // a parameter, whatever else has that name
         for (const key of short === last ? [short] : [short, last]) {
           const found = this.repoConsts.get(key);
           if (!found) continue;
@@ -101,13 +104,23 @@ class Env {
           if (/^\**$/.test(f.text)) return f;
           let i = 0; const hints = [...f.hints];
           const next = () => { const a = args[i++]; if (!a) return '*'; const v = this.eval(a, file, at, depth + 1); hints.push(...v.hints); return v.text; };
-          const text = f.text.replace(/%[-+0-9.]*[sdvfiqxt]|\{\w*\}/g, m => { const nm = /^\{(\w+)\}$/.exec(m); if (nm && !/^\d+$/.test(nm[1])) { const v = e.kw[nm[1]]; if (!v) return e.name === 'format' && own ? '*' : m; const r = this.eval(v, file, at, depth + 1); hints.push(...r.hints); return r.text; } return next(); });
+          const text = f.text.replace(/%(?:\d+\$)?[-+0-9.]*(?:ll?)?[sdvfiqxtu@]|\{\w*\}/g, m => { const nm = /^\{(\w+)\}$/.exec(m); if (nm && !/^\d+$/.test(nm[1])) { const v = e.kw[nm[1]]; if (!v) return e.name === 'format' && own ? '*' : m; const r = this.eval(v, file, at, depth + 1); hints.push(...r.hints); return r.text; } return next(); });
           return { text: text.replace(/\*{2,}/g, '*'), hints };
         }
         if (/^(urljoin|JoinPath|join|resolve)$/.test(e.name) && e.args.length > 1) {
           const vs = e.args.map(a => this.eval(a, file, at, depth + 1));
           return { text: vs.map(v => v.text.replace(/\/+$/, '')).reduce((l, r) => `${l}/${r.replace(/^\/+/, '')}`), hints: vs.flatMap(v => v.hints) };
         }
+        if (e.recv && /^(appendingPathComponent|appending|appendingPathExtension|URLByAppendingPathComponent|stringByAppendingPathComponent|stringByAppendingString)$/.test(e.name) && e.args[0]) {
+          const b = this.eval(e.recv, file, at, depth + 1), p = this.eval(e.args[0], file, at, depth + 1);
+          if (e.kw.queryItems) return b;
+          if (e.kw.components) for (const x of e.args.slice(1)) { const more = this.eval(x, file, at, depth + 1); p.text += `/${more.text}`; p.hints.push(...more.hints); }
+          return { text: e.name === 'stringByAppendingString' ? b.text + p.text : `${b.text.replace(/\/+$/, '')}/${p.text.replace(/^\/+/, '')}`, hints: [...b.hints, ...p.hints] };
+        }
+        if (e.name === 'String' && e.kw.format) return this.eval({ ...e, name: 'format', recv: e.kw.format, args: e.args.slice(1) }, file, at, depth + 1);
+        if (e.name === 'init' && e.kw.string) return this.eval(e.kw.string, file, at, depth + 1);                         // .init(string: "...")
+        const relative = e.kw.relativeTo || e.kw.relativeToURL;
+        if (relative) { const p = this.eval(e.args[0], file, at, depth + 1), b = this.eval(relative, file, at, depth + 1); return { text: `${b.text.replace(/\/+$/, '')}/${p.text.replace(/^\/+/, '')}`, hints: [...b.hints, ...p.hints] }; }
         if (e.isNew && e.name === 'URL' && e.args.length > 1) { const p = this.eval(e.args[0], file, at, depth + 1), b = this.eval(e.args[1], file, at, depth + 1); return { text: b.text.replace(/\/+$/, '') + (p.text.startsWith('/') ? '' : '/') + p.text, hints: [...b.hints, ...p.hints] }; }
         if (ENV_READERS.has(e.name) && e.args[0] && e.args[0].k === 'str' && /^[\w.-]+$/.test(String(e.args[0].parts[0]))) {
           const key = String(e.args[0].parts[0]), v = this.config.get(key);
@@ -121,7 +134,7 @@ class Env {
         const f = this.helper(e.name, file);
         if (f) {
           const hints = [];
-          for (const r of f.file.returnsOf(f.fn)) { const v = this.eval(r, f.file, f.fn.end, depth + 2); if (!/^\**$/.test(v.text)) return { text: v.text, hints: [...v.hints, ...hints] }; hints.push(...v.hints); }
+          for (const r of f.file.returnsOf(f.fn)) { const v = this.eval(r, f.file, f.fn.end - 1, depth + 2); if (!/^\**$/.test(v.text)) return { text: v.text, hints: [...v.hints, ...hints] }; hints.push(...v.hints); }
           return star(...hints, e.name);
         }
         return star(e.name);

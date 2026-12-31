@@ -380,6 +380,25 @@ function isClient(cx, e, file, at) {
   return !!base && !/^(?!https?:)[a-z+]+:\/\//.test(base.text);
 }
 
+// class GetOrders extends ApiRequest { GetOrders() { super(Method.GET, "/orders"); } }
+function extendsRequest(file, c) {
+  if (c.name !== 'super') return false;
+  const cls = file.classes.filter(k => k.node.startIndex <= c.at && c.at < k.node.endIndex).pop();
+  return !!cls && (cls.supers || []).some(s => /(Request|Call|Command|Endpoint|Resource)$/.test(s.trim().replace(/<[\s\S]*$/, '')));
+}
+
+// The start of the path when the request class or one it extends has a method for it, such as `getPathPrefix() { return "/api/v1"; }`
+function pathPrefix(cx, file, c) {
+  let cls = file.classes.filter(k => k.node.startIndex <= c.at && c.at < k.node.endIndex).pop(), f = file;
+  for (let i = 0; cls && i < 5; i++) {
+    const fn = f.fns.find(x => x.className === cls.name && /^(get|build)?(path|url|base|api)*(prefix|base(path|url)?)$/i.test(x.name || ''));
+    for (const r of fn ? f.returnsOf(fn) : []) { const v = cx.env.eval(r, f, fn.end - 1); if (/^\/|^https?:|^$/.test(v.text)) return v.text.replace(/\/$/, ''); }
+    const up = (cls.supers || [])[0] && cx.classNamed(cls.supers[0].trim().replace(/<[\s\S]*$/, ''));
+    f = up && up.file; cls = up && f.classes.find(k => k.name === up.name);
+  }
+  return null;
+}
+
 function requests(cx) {
   for (const file of cx.files) {
     for (const c of file.calls) {
@@ -404,9 +423,9 @@ function requests(cx) {
       }
       // NewRequest("GET", url), requests.request("GET", url), this.send("POST", "/x")
       const mi = c.args.findIndex(a => a && (isStr(a) || a.k === 'mem') && methodName(a, cx, file, c.at));
-      if (mi >= 0 && mi < 2 && c.args[mi + 1] && /request|send|call|fetch|exchange|execute|invoke|open|do$/i.test(c.name) && !/Matcher|Mapping|Filter|Handler/.test(c.name)) {
+      if (mi >= 0 && mi < 2 && c.args[mi + 1] && (/request|send|call|fetch|exchange|execute|invoke|open|do$/i.test(c.name) || extendsRequest(file, c)) && !/Matcher|Mapping|Filter|Handler/.test(c.name)) {
         const t = ev(c.args[mi + 1]);
-        if (/\//.test(t.text)) { use(methodName(c.args[mi], cx, file, c.at), t, c.recv ? clientBase(cx, c.recv, file, c.at) : null); continue; }
+        if (/\//.test(t.text)) { use(methodName(c.args[mi], cx, file, c.at), c.name === 'super' && t.text.startsWith('/') ? { ...t, text: `${pathPrefix(cx, file, c) ?? '*'}${t.text}` } : t, c.recv ? clientBase(cx, c.recv, file, c.at) : null); continue; }
       }
       if (pick(REST_TEMPLATE, c.name) && first) { use(REST_TEMPLATE[c.name], ev(first), clientBase(cx, c.recv, file, c.at)); continue; }
       if (c.name === 'exchange' && first && c.args[1]) { const m = methodName(c.args[1], cx, file, c.at); if (m) { use(m, ev(first), clientBase(cx, c.recv, file, c.at)); continue; } }

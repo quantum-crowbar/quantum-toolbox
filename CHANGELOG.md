@@ -21,6 +21,7 @@ Planned as 3.5.0. Tested on public systems, not yet on a real metarepo: see [the
 ### Added
 
 - **Links between services for HTTP, Kafka, AMQP, SQS, Pub/Sub, gRPC and GraphQL.** Every place that offers something (a route, a consumer, a gRPC server) or uses something (a client call, a producer) goes into one table, `offers_uses`, with the address as read from code, defaults, `.env` and config files. The two sides are then joined, with a confidence label that says how. An address that cannot be read is listed as unreadable instead of being guessed or dropped.
+- Service links from **mobile apps**: Swift and Objective-C requests (URLSession, Alamofire, AFNetworking, own clients, Moya-style request types) and one-class-per-request code in Java and Kotlin.
 - **Python** functions, calls, routes and service links. Needs `tree-sitter-python` at exactly 0.23.4 in the metarepo.
 - `cg-compare.js` (`npm run cg:compare`) compares an older graph with the current one and writes `code_graph/comparison.md`: counts, lost and new call edges, addresses that could not be read.
 - `cg-precision-sample.js` also draws links between services and scores them apart from calls.
@@ -31,9 +32,12 @@ Planned as 3.5.0. Tested on public systems, not yet on a real metarepo: see [the
 
 ### Changed
 
+- **Rails routes are read the way Rails builds them**: concerns, `scope`, `with_options`, `match`, `member` and `collection`, `draw` files. On the Mastodon server, 749 routes instead of 96.
+- The Swift extractor no longer records only paths that start with `gw/`.
 - **The graph has a new schema version (2).** The first `/graph-refresh` after the update is a full run.
 - **"Own calls linked" replaces the resolve rate.** The old figure counted calls to libraries and links made by name alone, so the two cannot be compared. The scorecard now shows it per language and lists what the engine does not cover.
 - JavaScript and TypeScript calls are resolved through imports, `require`, re-exports, path aliases, workspace packages, scopes and object members. Compared with the TypeScript compiler, 99% and 94% of own calls are linked on two codebases (79% and 85% before). Code outside any function now calls from a `module` node.
+- Addresses built from a variable that is assigned from itself, from a parameter that shares its name with something else, or through a helper function are read correctly. A call with an unknown start of the path is linked to the base that the app's other calls use.
 - Memory is released between repos, and large Java repositories no longer stall the scan.
 
 - `architecture-synthesis` ranks code above spec values for anything code can show; before, an explicit spec value won.

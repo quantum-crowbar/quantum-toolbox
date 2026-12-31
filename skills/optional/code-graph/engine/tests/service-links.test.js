@@ -87,8 +87,10 @@ test('graphql: operations reach the resolver by root field; aliases and nested f
   assert.equal(uses.filter(u => u.kind === 'graphql').length, 2);
 });
 
+const MOBILE = ['ios', 'ios-legacy', 'android', 'android-kt'];
+
 test('what is not a link is not linked, and says why', () => {
-  assert.equal(links.length, HTTP.length + OTHER.length + 4, links.map(l => `${l.f}>${l.t} ${l.w} ${l.how}`).join('\n'));
+  assert.equal(links.filter(l => !MOBILE.includes(l.f)).length, HTTP.length + OTHER.length + 4, links.map(l => `${l.f}>${l.t} ${l.w} ${l.how}`).join('\n'));
   const status = (repo, re) => uses.filter(u => u.repo === repo && re.test(u.raw_text)).map(u => u.status);
   assert.deepEqual(status('billing', /stripe/), ['external']);
   assert.deepEqual(status('web', /health/), ['no-offer']);       // every service has a /health
@@ -100,11 +102,34 @@ test('what is not a link is not linked, and says why', () => {
   assert.ok(!offers.some(o => o.repo === 'checkout'));            // the client's copy of the schema
 });
 
+test('Rails: nesting, scopes, concerns, shared options and split files', () => {
+  const P = '/api/v2/posts';
+  assert.deepEqual(routes('community'), [
+    'GET /admin/posts', 'GET /api/v2/badge-list', 'GET /api/v2/sync', `GET ${P}`, `GET ${P}/:id`, `GET ${P}/:post_id/replies`, `GET ${P}/recent`,
+    'PATCH /api/v2/posts/:id', `POST /api/v2/sync`, `POST ${P}/:id/flag`, `POST ${P}/:post_id/pin`, 'PUT /api/v2/posts/:id', `DELETE ${P}/:post_id/pin`,
+  ].sort());
+});
+
+const reached = f => links.filter(l => l.f === f).map(l => l.w.replace(/^.*?`|`.*$/g, '')).sort();
+test('iOS: URLSession, Alamofire, own clients and Moya targets reach the routes', () => {
+  assert.deepEqual(reached('ios'), ['GET /api/v2/badge-list', 'GET /api/v2/posts', 'GET /api/v2/posts/:id', 'PATCH /api/v2/posts/:id',
+    'POST /api/v2/posts/:id/flag', 'POST /api/v2/posts/:post_id/pin'], JSON.stringify(uses.filter(u => u.repo === 'ios')));
+});
+
+test('Objective-C: message sends and built strings', () => {
+  assert.deepEqual(reached('ios-legacy'), ['GET /api/v2/posts/:post_id/replies', 'POST /api/v2/sync']);
+});
+
+test('a request class per call, with its path prefix or the one the other calls of the app use', () => {
+  assert.deepEqual(reached('android'), ['GET /api/v2/posts']);
+  assert.deepEqual(reached('android-kt'), ['GET /api/v2/posts', 'GET /api/v2/posts/recent', 'POST /api/v2/posts/:id/flag']);
+});
+
 test('the scorecard counts links, not passes', () => {
   assert.equal(sc.crossRepoMechanismCoverage, '6/6 (100%)', sc.gaps.join('\n'));
   const [linked, linkable] = sc.serviceLinkCoverage.split(' ')[0].split('/').map(Number);
-  assert.equal(linkable - linked, 3, sc.serviceLinkCoverage);     // /health, fetch(url) and WAREHOUSE_URL
-  assert.ok(sc.gaps.some(g => /^http: 2 use\(s\) with an address/.test(g)));
+  assert.equal(linkable - linked, 5, sc.serviceLinkCoverage);     // /health, /oauth/recent, fetch(url), URLRequest(url: url) and WAREHOUSE_URL
+  assert.ok(sc.gaps.some(g => /^http: 3 use\(s\) with an address/.test(g)));
 });
 
 test('a mechanism with code on one side only scores nothing', () => {

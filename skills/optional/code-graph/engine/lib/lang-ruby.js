@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const { dirOf } = require('./registry');
 const links = require('./links');
+const { railsRoutes } = require('./links/rails');
 const { Parser, collectFiles, cov, parseSource, rel, nid, calcTags, REASON_EXTERNAL, REASON_DYNAMIC, REASON_TYPE_ALIAS } = require('./common');
 
 const EXTS = ['.rb', '.rake'];
@@ -56,82 +57,14 @@ function insideConditional(call, boundary) {
   return false;
 }
 
-// Declarations of one file: methods, Sinatra handlers, Rake tasks. Routes found in routes files are returned separately.
+// Declarations of one file: methods, Sinatra handlers, Rake tasks. 
 function collectDecls(root, repoName, fp, nid) {
   const decls = [];
-  const routes = [];
-  const isRoutesFile = /(^|\/)config\/routes(\/.*)?\.rb$/.test(fp) || /routes\.draw/.test(root.text.slice(0, 20000));
+  const isRoutes = /(^|\/)config\/routes(\/.*)?\.rb$/.test(fp);
 
   function emit(type, name, qn, node, className, entry, extra = {}) {
     const line = node.startPosition.row + 1;
     decls.push({ id: nid(repoName, fp, qn, line), type, name, qualifiedName: qn, node, line, className, entry: entry ? 1 : 0, ...extra });
-  }
-
-  // `resources :users, only: [...]` and friends, with namespace/scope prefixes
-  function routeCall(call, ctx) {
-    const method = text(call.childForFieldName('method'));
-    const args = call.childForFieldName('arguments');
-    const block = call.childForFieldName('block');
-    const first = args && args.namedChild(0);
-    const opts = {};
-    if (args) {
-      for (const a of args.namedChildren) {
-        if (a.type === 'pair') {
-          const k = text(a.childForFieldName('key')) || '';
-          opts[k.replace(/[:\s]/g, '')] = a.childForFieldName('value');
-        }
-      }
-    }
-    const list = key => (opts[key] && opts[key].type === 'array' ? opts[key].namedChildren.map(symName) : null);
-
-    if (method === 'namespace' || method === 'scope') {
-      const name = symName(first) || strValue(first);
-      const next = { path: ctx.path, mod: ctx.mod };
-      if (method === 'namespace' && name) { next.path += `/${name}`; next.mod += `${name}/`; }
-      if (method === 'scope') {
-        const p = strValue(opts.path) || (first && first.type === 'string' ? strValue(first) : null);
-        const m = opts.module ? strValue(opts.module) || symName(opts.module) : null;
-        if (p) next.path += `/${p.replace(/^\//, '')}`;
-        if (m) next.mod += `${m}/`;
-      }
-      if (block) walkRoutes(block, next);
-      return;
-    }
-    if ((method === 'resources' || method === 'resource') && first) {
-      const name = symName(first);
-      const plural = method === 'resources';
-      let actions = plural ? ['index', 'new', 'create', 'show', 'edit', 'update', 'destroy'] : ['new', 'create', 'show', 'edit', 'update', 'destroy'];
-      const only = list('only'); const except = list('except');
-      if (only) actions = actions.filter(a => only.includes(a));
-      if (except) actions = actions.filter(a => !except.includes(a));
-      const base = `${ctx.path}/${name}`;
-      const member = plural ? `${base}/:id` : base;
-      const table = {
-        index: ['GET', base], new: ['GET', `${base}/new`], create: ['POST', base], show: ['GET', member],
-        edit: ['GET', `${member}/edit`], update: ['PATCH', member], destroy: ['DELETE', member],
-      };
-      const ctrl = strValue(opts.controller) || symName(opts.controller) || (plural ? name : name);
-      for (const a of actions) routes.push({ verb: table[a][0], path: table[a][1], controller: `${ctx.mod}${ctrl}`, action: a });
-      if (block) walkRoutes(block, { path: plural ? `${member}` : base, mod: ctx.mod });
-      return;
-    }
-    if (VERBS.has(method) && first) {
-      const p = strValue(first) || symName(first);
-      const to = opts.to ? strValue(opts.to) : null;
-      if (p && to && to.includes('#')) {
-        const [c, a] = to.split('#');
-        routes.push({ verb: method.toUpperCase(), path: `${ctx.path}/${p.replace(/^\//, '')}`, controller: `${ctx.mod}${c}`, action: a });
-      }
-      return;
-    }
-    if (block) walkRoutes(block, ctx);
-  }
-
-  function walkRoutes(node, ctx) {
-    for (const c of node.namedChildren) {
-      if (c.type === 'call') routeCall(c, ctx);
-      else if (c.type !== 'method' && c.type !== 'class' && c.type !== 'module') walkRoutes(c, ctx);
-    }
   }
 
   function walk(node, ns, workerClass) {
@@ -156,15 +89,15 @@ function collectDecls(root, repoName, fp, nid) {
         const args = c.childForFieldName('arguments');
         const block = c.childForFieldName('block');
         const first = args && args.namedChild(0);
-        if (block && VERBS.has(m) && first && strValue(first) != null) {
+        if (block && !isRoutes && VERBS.has(m) && first && strValue(first) != null) {
           const verb = m.toUpperCase();
           const p = strValue(first);
           emit('function', `${verb} ${p}`, `${verb} ${p}`, c, ns.length ? ns.join('::') : null, true, { routeMethod: verb, routePath: p });
         } else if (block && m === 'task') {
           const name = symName(first) || strValue(first) || (first && first.type === 'pair' ? symName(first.namedChild(0)) : null);
           if (name) emit('function', `rake ${name}`, `rake:${name}`, c, null, true);
-        } else if (isRoutesFile && m === 'draw' && block) {
-          walkRoutes(block, { path: '', mod: '' });
+        } else if (m === 'draw' && block) {
+          // lib/links/rails.js reads the routes
         } else if (block) {
           walk(block, ns, workerClass);
         }
@@ -175,7 +108,7 @@ function collectDecls(root, repoName, fp, nid) {
   }
 
   walk(root, [], false);
-  return { decls, routes };
+  return decls;
 }
 
 function processRubyRepo(repoName, db, ins) {
@@ -195,7 +128,6 @@ function processRubyRepo(repoName, db, ins) {
   parser.setLanguage(Ruby);
   const cv = cov(repoName);
   const perFile = [];
-  const routes = [];
   for (const abs of files) {
     cv.discovered++;
     let src;
@@ -204,21 +136,21 @@ function processRubyRepo(repoName, db, ins) {
     try { tree = parseSource(parser, src); } catch { cv.parseFailed++; continue; }
     if (tree.rootNode.hasError) cv.withSyntaxErrors++;
     const fp = rel(abs, repoDir);
-    const { decls, routes: r } = collectDecls(tree.rootNode, repoName, fp, nid);
+    const decls = collectDecls(tree.rootNode, repoName, fp, nid);
     if (decls.length) cv.withNodes++;
-    routes.push(...r);
     perFile.push({ fp, root: tree.rootNode, decls });
   }
 
   const allDecls = perFile.flatMap(f => f.decls);
   // Rails routes mark controller actions as entry points with their verb and path.
+  const routes = railsRoutes(perFile);
+  const actions = new Map(); // name without case or underscores, because Rails lets a repo choose how `OAuth` is written
+  const plain = t => t.replace(/_/g, '').toLowerCase();
+  for (const d of allDecls) if (d.className && /Controller$/.test(d.className)) actions.set(plain(`${d.className}.${d.name}`), d);
   for (const r of routes) {
-    const cls = `${r.controller.split('/').map(camelize).join('::')}Controller`;
-    for (const d of allDecls) {
-      if (d.name === r.action && d.className && (d.className === cls || d.className.endsWith(`::${cls}`))) {
-        d.entry = 1; d.routeMethod = r.verb; d.routePath = r.path || '/';
-      }
-    }
+    const names = [r.controller, r.controller.replace(/y$/, 'ie').replace(/(ss|sh|ch|x)$/, '$1e').concat('s')]; // `resource :inbox` is served by InboxesController
+    for (const n of names) r.decl = r.decl || actions.get(plain(`${n.split('/').join('::')}Controller.${r.action}`));
+    if (r.decl) { r.decl.entry = 1; if (!r.decl.routeMethod) { r.decl.routeMethod = r.verb; r.decl.routePath = r.path; } }
   }
 
   const byName = new Map();
@@ -322,6 +254,10 @@ function processRubyRepo(repoName, db, ins) {
     }
   }
   process.stdout.write(` \u2192 ${String(edgeCount).padStart(6)} edges\n`);
+  for (const r of routes) {
+    const at = r.decl ? r.decl : null, fp = at ? perFile.find(f => f.decls.includes(at)).fp : r.fp;
+    ins.link.run(at ? at.id : null, repoName, 'offer', 'http', 'http', r.verb, r.path, null, '[]', r.node.text.split('\n')[0].slice(0, 160), `${fp}:${at ? at.line : r.node.startPosition.row + 1}`, 'code');
+  }
   links.scan({ lang: 'ruby', repoName, db, ins, files: perFile });
   return { nodeCount, edgeCount };
 }
