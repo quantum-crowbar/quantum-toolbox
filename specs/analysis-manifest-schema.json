@@ -215,11 +215,12 @@
             "deadCodeRate": { "type": "string", "examples": ["12%"] },
             "repoCoverage": { "type": "string", "description": "Repos analyzed / repos tracked in specs/repos.json.", "examples": ["28/32 (88%)"] },
             "languageCoverage": { "type": "string", "description": "Languages extracted with a tree-sitter grammar / languages present across cloned repos.", "examples": ["5/5 (100%)"] },
-            "crossRepoMechanismCoverage": { "type": "string", "description": "Cross-repo correlation mechanisms (imports, HTTP, gRPC, queues, GraphQL federation, shared DB, OpenAPI, config) resolved into edges / mechanisms detected as present in the codebase.", "examples": ["2/3 (67%)"] },
+            "crossRepoMechanismCoverage": { "type": "string", "description": "Cross-repo correlation mechanisms (imports, HTTP, gRPC, queues, GraphQL federation, shared DB, OpenAPI, config) with at least one link / mechanisms in use between services.", "examples": ["2/3 (67%)"] },
+            "serviceLinkCoverage": { "type": "string", "description": "HTTP calls, queue messages, gRPC stubs and GraphQL operations linked to the repo that answers them / all of them, without calls to outside hosts and to the repo itself.", "examples": ["61/90 (68%)"] },
             "edgeResolutionCoverage": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Edges resolved (Phase 2.1) / (resolved + unresolved_calls, Phase 2.1.1). Must be reported blended AND per-language — a single blended figure cannot distinguish a genuine regression from the expected effect of adding a harder-to-resolve language.",
+              "description": "Calls to the repos' own code that were linked / all such calls. Library calls are not counted. Must be reported blended AND per-language — a single blended figure cannot distinguish a genuine regression from the expected effect of adding a harder-to-resolve language.",
               "properties": {
                 "overall": { "type": "string", "examples": ["23%"] },
                 "byLanguage": { "type": "object", "additionalProperties": { "type": "string" }, "examples": [{ "ts": "33%", "java": "15%", "kotlin": "19%", "swift": "21%" }] }
@@ -251,6 +252,7 @@
             "repoCoverage": { "type": "string", "examples": ["28/32 (88%)"] },
             "languageCoverage": { "type": "string", "examples": ["5/5 (100%)"] },
             "crossRepoMechanismCoverage": { "type": "string", "examples": ["2/3 (67%)"] },
+            "serviceLinkCoverage": { "type": "string", "examples": ["61/90 (68%)"] },
             "edgeResolutionCoverage": { "type": "string", "examples": ["23% overall (ts 33%, java 15%, kotlin 19%, swift 21%)"] }
           }
         },

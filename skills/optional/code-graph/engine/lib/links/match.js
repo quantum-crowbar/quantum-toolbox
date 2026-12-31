@@ -223,8 +223,30 @@ function run(db, { repos, serviceHosts = {}, log = () => {} }) {
   for (const o of all) if (o.role === 'offer') setStatus.run(used.has(o.id) ? 'used' : 'unused', o.id);
   db.exec('COMMIT');
   const summary = summarise(db, links);
+  const near = nearMisses(db, code);
+  if (near.length) log(`  closest routes to calls that nothing offers:\n${near.map(n => `    ${n.use}  ~  ${n.offer}`).join('\n')}`);
   for (const [m, s] of Object.entries(summary)) log(`  ${m.padEnd(9)} ${s.offers} offered, ${s.uses} used: ${s.linked} linked, ${s.ambiguous} ambiguous, ${s.noOffer} without an offer, ${s.unreadable} unreadable, ${s.sameRepo} within the repo, ${s.external} to outside hosts`);
   return summary;
+}
+
+// The five unmatched calls that come closest to a route of another repo: a rewritten prefix or a spelling shows up here first.
+function nearMisses(db, routes) {
+  const out = [], seen = new Set();
+  for (const u of db.prepare("SELECT repo, method, name, location FROM offers_uses WHERE role = 'use' AND kind = 'http' AND status = 'no-offer' AND name IS NOT NULL LIMIT 500").all()) {
+    const words = new Set(segments(u.name).filter(s => !s.includes('*') && !GENERIC.has(s)));
+    let best = null;
+    for (const r of routes) {
+      if (r.repo === u.repo) continue;
+      const theirs = r.segs.filter(s => !s.includes('*')), same = theirs.filter(s => words.has(s)).length;
+      const score = same / Math.max(1, new Set([...words, ...theirs]).size);
+      if (same && (!best || score > best.score)) best = { score, r };
+    }
+    const key = best && `${u.repo} ${u.name} ${best.r.id}`;
+    if (!best || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ score: best.score, use: `${u.repo}/${u.location} ${u.method} ${u.name}`, offer: `${best.r.repo} ${best.r.method} ${best.r.name}` });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 5);
 }
 
 // Routes that can match a path: same last literal segment, or a parameter at the end.

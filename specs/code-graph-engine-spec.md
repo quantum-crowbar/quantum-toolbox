@@ -38,7 +38,7 @@ The `code-graph` skill ships workflows, a checklist and templates, but no code. 
 skills/optional/code-graph/engine/
 ├── package.json              # pinned tree-sitter core + grammars (single install)
 ├── cg-extract.js             # pass 1: per-repo scoped node/edge extraction
-├── cg-cross-repo.js          # pass 2: HTTP, package, Maven and Kafka correlation, mechanism presence, coverage scorecard
+├── cg-cross-repo.js          # pass 2: links between services, package and Maven dependencies, coverage scorecard
 ├── cg-reports.js             # markdown views and reports from the DB
 ├── cg-refresh.js             # incremental driver (stale repos only)
 ├── cg-precision-sample.js    # draw / score precision samples
@@ -46,13 +46,15 @@ skills/optional/code-graph/engine/
 ├── cg-doc-check.js           # facts from documents checked against the code (see Document check)
 ├── lib/
 │   ├── common.js             # shared infrastructure: parser, file discovery, node ids, parse coverage, reason enum
-│   ├── typing.js             # receiver-type table queries shared by ts, java, kotlin, swift
-│   ├── lang-<id>.js          # one module per language: ts, java, kotlin, swift, go, ruby, objc
+│   ├── typing.js             # receiver-type table queries shared by ts, java, kotlin, swift, python
+│   ├── ts-modules.js         # what a JS/TS import points at: relative, tsconfig paths, workspaces
+│   ├── lang-<id>.js          # one module per language: ts, java, kotlin, swift, go, ruby, objc, python
+│   ├── links/                # what a repo offers to and uses from other services (see Service links)
 │   ├── doc-checks.js         # one check per kind of document fact
 │   ├── native.js             # engine shared by kotlin and swift (language specifics arrive as hooks)
 │   └── registry.js, config.js, engine-hash.js, git.js, mechanisms.js, toolkit-version.js,
 │       validate-config.js, structure-warning.js
-├── schema/                   # JSON Schemas and the structure notice text (the schema v1 DDL is in cg-extract.js and cg-cross-repo.js)
+├── schema/                   # JSON Schemas and the structure notice text (the DDL is in cg-extract.js and cg-cross-repo.js)
 └── tests/                    # fixtures, unit tests, smoke tests
 ```
 
@@ -83,7 +85,9 @@ The config file is the only place consumer-specific knowledge may live, and it i
 
 ---
 
-## Schema v1
+## Schema v2
+
+Version 2 (3.5.0) replaced the table `http_calls` with `offers_uses`; a view keeps the old name readable. A graph with an older version is rebuilt in full by `cg-refresh.js`.
 
 One SQLite file: `code_graph/code_graph.sqlite`, created with `node:sqlite`. Every run ends with `VACUUM`.
 
@@ -95,9 +99,9 @@ One SQLite file: `code_graph/code_graph.sqlite`, created with `node:sqlite`. Eve
 | `edges_suppressed` | all `edges` columns plus `suppressed_by`, `reason` (reserved for a future suppression pass; empty today) |
 | `edge_candidates` | ambiguous-call candidates (callee text plus candidate node ids) |
 | `unresolved_calls` | `from_node`, `callee_text`, `call_site`, `reason`, `repo`, `candidate_count` |
-| `http_calls` | outbound HTTP call sites with literal or partial URLs |
+| `offers_uses` | `node_id`, `repo`, `role` (`offer`, `use`, `bind`, `define`), `kind` (`http`, `queue`, `grpc`, `graphql`), `mechanism`, `method`, `name`, `host`, `hints`, `raw_text`, `location`, `source`, `status` |
 | `cross_repo_dependencies` | `from_repo`, `to_repo`, `via_package`, `file_count`, `sample_file`, `kind` |
-| `mechanism_edges` | `from_repo`, `to_repo`, `type`, `mechanism`, `evidence`, `location` |
+| `mechanism_edges` | `from_repo`, `to_repo`, `type`, `mechanism`, `evidence`, `location`, `from_node`, `to_node`, `resolution`, `confidence` |
 | `parse_coverage` | `repo`, `discovered`, `read_failed`, `parse_failed`, `with_syntax_errors`, `with_nodes` |
 | `meta` | `schemaVersion`, `engineHash`, `lastRunMode`, `lastRunAt`, `lastRunRepos` |
 
@@ -120,8 +124,19 @@ Views: `vw_hot_nodes`, `vw_hot_nodes_fanout`, `vw_dead_code`, `vw_dead_code_stri
 | `http-exact` | high | exact route match |
 | `implementation` | medium | implementation of an interface or protocol member |
 | `unique-name` | medium | unambiguous repo-wide name, no type information |
-| `http-base-url-suffix` | medium | base-URL plus suffix match |
-| `http-ambiguous` | low | route matched by several candidates |
+| `openapi` | medium | the route is only in an OpenAPI file |
+| `queue-name` | high | same topic or queue name, AMQP bindings followed |
+| `grpc-proto` | high | service defined in a `.proto` file |
+| `http-base-url-suffix` | medium | the start of the address is only known at runtime, two or more path words agree |
+| `http-param` | medium | a word in the call stands where the route has a parameter |
+| `queue-pattern` | medium | part of the name is only known at runtime |
+| `grpc-name` | medium | same service name, no `.proto` file seen |
+| `graphql-field` | medium | same root field |
+| `http-short-suffix` | low | as above with one path word |
+| `http-config-name` | low | the whole address is a setting whose name points at one service |
+| `http-public-host` | low | the host looks public, but the path fits one repo |
+| `config-name` | low | both sides read the queue name from the same setting |
+| `http-ambiguous`, `grpc-ambiguous`, `graphql-ambiguous` | low | several repos offer it |
 | `same-file-name` | low | name match in the same file |
 | `unique-member-name` | low | member call matched by name only, receiver unknown |
 
@@ -140,6 +155,7 @@ Every edge carries a `resolution`. Unknown labels are a test failure.
 | Objective-C | `tree-sitter-objc` | declares `^0.22.1` (optional peer) |
 | Go | `tree-sitter-go` | core |
 | Ruby | `tree-sitter-ruby` | `^0.21.1` (verified) |
+| Python | `tree-sitter-python` | exactly `0.23.4`; later releases need core 0.22 |
 
 Pinned core: `tree-sitter@0.21.x`. `tree-sitter-cli` is a dev dependency only because some grammars need it for their native build.
 
@@ -150,9 +166,40 @@ Pinned core: `tree-sitter@0.21.x`. `tree-sitter-cli` is a dev dependency only be
 ## Passes
 
 1. **Extract** (`cg-extract.js`): per repo, scoped delete and insert, so re-extracting one repo never touches another repo's rows. Records `commit_sha`, parse coverage and skipped files. Large files must never be skipped silently; skips are counted and reported.
-2. **Cross-repo** (`cg-cross-repo.js`): HTTP path and method correlation, base-URL suffix matching, package imports, Maven dependencies, Kafka topics. Idempotent: clears only its own rows before re-inserting.
-3. **Mechanisms** (`lib/mechanisms.js`, run by `cg-cross-repo.js`): detects which cross-repo mechanisms are present (message queues, gRPC, GraphQL, OpenAPI) and writes the coverage scorecard. When HTTP correlation finds no match although both sides exist, it logs the closest non-matching pairs. Unresolved calls get their reason during extraction.
+2. **Cross-repo** (`cg-cross-repo.js`): joins offers with uses (see Service links), package imports, Maven dependencies. Idempotent: clears only its own rows before re-inserting.
+3. **Mechanisms** (`lib/mechanisms.js`, run by `cg-cross-repo.js`): detects which cross-repo mechanisms are present from dependency manifests and `.proto` files, so that a mechanism the link rules miss still shows as a gap. Unresolved calls get their reason during extraction.
 4. **Reports** (`cg-reports.js`): the views and reports defined by the skill, generated only from the DB.
+
+## Service links
+
+Each language pass reads what its repo offers to other services and what it uses from them into one table, `offers_uses`. The cross-repo pass joins the two sides and gives every use a status: `linked`, `ambiguous`, `same-repo`, `external`, `no-offer` or `unreadable`.
+
+```mermaid
+flowchart LR
+  A[Source files] --> B[Common shape per file<br/>links/ir.js]
+  C[.env, Spring config,<br/>compose and Kubernetes env] --> D[Text of an address or name<br/>links/env.js]
+  B --> D
+  D --> E[http.js, messaging.js, rpc.js]
+  F[.proto, GraphQL, OpenAPI files] --> E
+  E --> G[(offers_uses)]
+  G --> H[links/match.js]
+  H --> I[(edges of type http,<br/>mechanism_edges)]
+```
+
+| Kind | Offers | Uses |
+|------|--------|------|
+| HTTP | Express, Fastify, Koa, Hono, NestJS, Next.js, Spring, JAX-RS, Micronaut, Ktor, net/http, chi, gin, echo, fiber, gorilla, Rails, Sinatra, FastAPI, Flask, Django, OpenAPI files; prefixes and mounted routers followed across files | fetch, axios and similar clients, RestTemplate, WebClient, Feign, Retrofit, JAX-RS client, net/http, resty, requests, httpx, Faraday, Net::HTTP, HTTParty |
+| Queues | Kafka, AMQP, SQS, Pub/Sub consumers, listener annotations, Spring Cloud Stream | producers of the same, SNS topics |
+| gRPC | registered services and `.proto` definitions | generated stubs and clients |
+| GraphQL | root fields of a served schema and resolvers | operations in `gql` texts and `.graphql` files |
+
+Rules:
+
+- The text of an address is read through constants, imports, configuration files and small helper functions. What is only known at runtime becomes `*`, and the names met on the way are kept in `hints`.
+- A host points at a repo by the repo's name, its package name, `spring.application.name`, or `serviceHosts` in the config. A call whose host names a repo is never linked to another one.
+- A path made only of general words (`/health`, `/status`) is not linked without a known host.
+- When several repos fit, the link is stored as ambiguous. Nothing is dropped without a status.
+- Not read: databases shared between services, infrastructure files (so not who subscribes to an SNS topic), service discovery and gateway routes, values that only exist in a secret store or at deploy time.
 
 ## Incremental refresh
 
@@ -206,8 +253,8 @@ A run is complete only when the scorecard is written and these checks hold:
 | Resolution | Every edge has a known `resolution` label |
 | Parse coverage | Files parsed / files found is recorded per repo; every skip is named |
 | Precision sample | Seeded stratified sample drawn and scored; results in `stats.json` and the manifest |
-| Mechanism coverage | Per mechanism: detected, correlated, or a named reason for zero |
-| Scorecard | `repoCoverage`, `languageCoverage`, `crossRepoMechanismCoverage`, `edgeResolutionCoverage` written to the analysis manifest |
+| Mechanism coverage | A mechanism counts only when at least one link was made; otherwise a named reason |
+| Scorecard | `repoCoverage`, `languageCoverage`, `crossRepoMechanismCoverage`, `serviceLinkCoverage`, `edgeResolutionCoverage` written to the analysis manifest |
 
 ## Tests
 
@@ -217,7 +264,9 @@ A run is complete only when the scorecard is written and these checks hold:
 | Grammar smoke | Parse one fixture per language on the pinned core; assert node counts |
 | Schema contract | DDL matches `schema/`; all edge labels and reasons are in the enums |
 | Refresh | Dirty-tree refusal, SHA validation, stale-only re-extraction, engine-hash invalidation |
-| Cross-repo | Idempotent re-run; HTTP, package and Maven correlation on fixtures |
+| Cross-repo | Idempotent re-run; package and Maven dependencies on fixtures |
+| Service links | Sixteen services with a known list of links for every kind, and calls that must stay unlinked |
+| JS/TS lookups | Scopes, imports, re-exports, `tsconfig` paths, workspaces, top-level code |
 | Reference parity | A consumer supplies a baseline metrics file; the engine run must match it within a documented delta |
 
 ## Runtime
@@ -242,12 +291,12 @@ Added to this same engine, not a consumer fork.
 ## Delivery
 
 - The engine reaches a metarepo through the q-t submodule version.
-- The meta-metarepo boilerplate supplies the config template, `package.json` fragment, script wrappers, migration from legacy layouts to schema v1, and a drift audit (detects a local `cg-*` script that shadows the engine). That work is specified in the meta-metarepo spec, not here.
+- The meta-metarepo boilerplate supplies the config template, `package.json` fragment, script wrappers, migration from legacy layouts to the current schema, and a drift audit (detects a local `cg-*` script that shadows the engine). That work is specified in the meta-metarepo spec, not here.
 - Releases follow the repository versioning policy: new engine = minor.
 
 ## Migration from legacy layouts
 
-| Legacy | Schema v1 |
+| Legacy | Engine schema |
 |--------|-----------|
 | Separate libs and consumers databases | One DB; `role:*` tags on `repos` |
 | Per-repo shard databases plus merge step | One DB; scoped per-repo re-extract |

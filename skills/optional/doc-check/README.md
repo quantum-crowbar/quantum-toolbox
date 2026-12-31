@@ -56,7 +56,7 @@ A contradiction does not say which side is right. Sometimes the document is righ
 | `technology` | `package.json`, `pom.xml`, Gradle, `go.mod`, `requirements*.txt`, `Gemfile` | With other manifest types present, absence is `not-found` |
 | `setting` | JSON, YAML, properties, TOML, INI and `.env` files | Values filled in at deploy time are `not-found` |
 | `table`, `column` | SQL and common ORM definitions | Columns are read from SQL only |
-| `endpoint` | Routes in `code_graph.sqlite` | The engine stores route paths for TypeScript decorators and Ruby only |
+| `endpoint` | Routes in `code_graph.sqlite` (`offers_uses`) | A route of a framework the engine does not know is `not-found`, never `contradicted`, as long as its last word appears in the code |
 | `dependency` | Cross-repo links in `code_graph.sqlite` | A missing link is never a contradiction |
 
 `endpoint` and `dependency` need the `code-graph` skill's database. The other types do not.

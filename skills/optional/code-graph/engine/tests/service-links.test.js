@@ -142,3 +142,19 @@ test('reports show the service links and the scorecard', () => {
   const files = fs.readdirSync(m.root, { recursive: true }).filter(f => String(f).endsWith('.md')).map(f => fs.readFileSync(path.join(m.root, String(f)), 'utf8'));
   assert.ok(files.some(t => /\| kafka \| 3 \| 2 \| 2 \| 2 \|/.test(t)), 'the service link table is missing');
 });
+
+test('a host whose name does not resemble the repo is linked through serviceHosts; near misses are shown', () => {
+  const repos = {
+    a: { language: 'ts', files: { 'x.ts': "import axios from 'axios';\nexport const f = () => axios.get('http://core7:80/orders/open');\nexport const g = () => axios.get('/gw/orders/shut');\n" } },
+    b: { language: 'ts', files: { 'y.ts': "import express from 'express';\nconst app = express();\napp.get('/orders/open', list);\napp.get('/orders/closed', list);\nfunction list() {}\n" } },
+  };
+  const x = makeMetarepo(repos, { serviceHosts: { core7: 'b' } });
+  try {
+    assert.equal(run(x.root, 'cg-extract.js').status, 0);
+    const r = run(x.root, 'cg-cross-repo.js');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /a\/x\.ts:3 GET \/gw\/orders\/shut {2}~ {2}b GET \/orders\/(open|closed)/);
+    const db = openGraph(x.root);
+    try { assert.deepEqual(db.prepare("SELECT resolution r FROM edges WHERE type = 'http'").all().map(e => e.r), ['http-exact']); } finally { db.close(); }
+  } finally { x.cleanup(); }
+});

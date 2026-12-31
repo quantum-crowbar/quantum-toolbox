@@ -40,6 +40,11 @@
       },
       "description": "Languages extracted in addition to a repo's primary language, keyed by repo name."
     },
+    "serviceHosts": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Repo that answers on a host, for hosts whose name does not resemble the repo's: { \"checkout-core.internal\": \"orders\" }."
+    },
     "ignoreLanguages": {
       "type": "array",
       "items": { "type": "string" },

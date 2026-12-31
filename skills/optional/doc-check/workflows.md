@@ -46,7 +46,7 @@ For each pending document, read all of it and write `factsFile`:
 | `setting` | `key`, optional `value` and `file` |
 | `table` / `column` | `name` / `table` and `name` |
 | `endpoint` | `path`, optional `method` |
-| `dependency` | `to` (repository name), optional `via`: `http`, `queue`, `import` |
+| `dependency` | `to` (repository name), optional `via`: `http`, `queue`, `grpc`, `graphql`, `import` |
 | `behaviour`, `ownership`, `other` | none; listed, not checked |
 
 Rules:

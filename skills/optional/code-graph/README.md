@@ -76,20 +76,20 @@ Or as part of multi-output codebase analysis:
 
 ## Shared Engine
 
-The skill ships a runnable engine (`engine/`) so every project extracts with the same code and writes the same schema (schema v1, one SQLite file per metarepo). Per-project behaviour lives in `code-graph.config.json`. See `specs/code-graph-engine-spec.md` for the contract.
+The skill ships a runnable engine (`engine/`) so every project extracts with the same code and writes the same schema (schema v2, one SQLite file per metarepo). Per-project behaviour lives in `code-graph.config.json`. See `specs/code-graph-engine-spec.md` for the contract.
 
 | Command (from the metarepo root) | Purpose |
 |----------------------------------|---------|
 | `node .quantum-toolbox/skills/optional/code-graph/engine/cg-refresh.js` | Full run when needed, otherwise re-extract only stale repos, then the cross-repo pass |
 | `... engine/cg-extract.js [--refresh --repo a,b] [--allow-dirty]` | Extraction only; `--refresh --repo` re-extracts the named repos in place |
-| `... engine/cg-cross-repo.js` | HTTP, package, Maven and Kafka correlation; coverage scorecard |
+| `... engine/cg-cross-repo.js` | Links between services (HTTP, Kafka, AMQP, SQS, Pub/Sub, gRPC, GraphQL), package and Maven dependencies, coverage scorecard |
 | `... engine/cg-reports.js` | View 09 and the reports |
-| `... engine/cg-precision-sample.js draw \| score` | Stratified, seeded precision sample |
+| `... engine/cg-precision-sample.js draw \| score` | Stratified, seeded precision sample of call edges and service links |
 | `... engine/cg-doc-check.js pending \| check \| review \| sample \| score` | Facts from documents checked against the code (used by the `doc-check` skill) |
 
-Languages: TypeScript/JavaScript, Java, Kotlin, Swift, Objective-C, Go, Ruby, all through tree-sitter. Edges carry a `resolution` label and a confidence tier; a repo's `commit_sha` and the engine hash decide what a refresh re-extracts (the hash covers the extractor sources and the extraction-affecting config, not reports).
+Languages: TypeScript/JavaScript, Java, Kotlin, Swift, Objective-C, Go, Ruby, Python, all through tree-sitter. Edges carry a `resolution` label and a confidence tier; a repo's `commit_sha` and the engine hash decide what a refresh re-extracts (the hash covers the extractor sources and the extraction-affecting config, not reports).
 
-Config slots (all optional, validated by `engine/schema/code-graph.config.schema.json`): `paths` (registry, code, graph, docs, docCheck, manifest locations), `exclude`, `extraLanguages`, `ignoreLanguages`, `languageGapThreshold`, `frameworkAllowlist`, `entryDecorators`, `packageScopeMap`, `docCheck` (documents to check), `localPasses` (declared project tools; they run with the user's privileges, so review changes like `package.json` scripts), `knownGaps`, `reports`. The registry is `specs/repos.json` or `repos.json` in any of three shapes (`{repositories}`, `{repos}`, bare list); a repo's folder under `code/` comes from its `path` or `localPath`, else its name.
+Config slots (all optional, validated by `engine/schema/code-graph.config.schema.json`): `paths` (registry, code, graph, docs, docCheck, manifest locations), `exclude`, `extraLanguages`, `ignoreLanguages`, `languageGapThreshold`, `frameworkAllowlist`, `entryDecorators`, `packageScopeMap`, `serviceHosts` (host to repo, where the names differ), `docCheck` (documents to check), `localPasses` (declared project tools; they run with the user's privileges, so review changes like `package.json` scripts), `knownGaps`, `reports`. The registry is `specs/repos.json` or `repos.json` in any of three shapes (`{repositories}`, `{repos}`, bare list); a repo's folder under `code/` comes from its `path` or `localPath`, else its name.
 
 ---
 
@@ -213,15 +213,16 @@ omitted. This is what `crossRepoMechanismCoverage` in the coverage scorecard tra
 
 ### Coverage Scorecard
 
-Every extraction run computes and surfaces four coverage metrics in View 09 (also written to
+Every extraction run computes and surfaces these coverage metrics in View 09 (also written to
 `specs/analysis-manifest.json` → `artifacts.code-graph.stats`):
 
 | Metric | Meaning |
 |--------|---------|
 | `repoCoverage` | Repos actually analyzed / repos tracked in `specs/repos.json` |
 | `languageCoverage` | Languages extracted with a tree-sitter grammar / languages present across cloned repos |
-| `crossRepoMechanismCoverage` | Cross-repo correlation mechanisms actually resolved into edges / mechanisms detected as present in the codebase |
-| `edgeResolutionCoverage` | Call-site edges resolved to a known node / (resolved + `unresolved_calls`) — **must** be reported blended AND per-language (see 2.1.1) |
+| `crossRepoMechanismCoverage` | Mechanisms with at least one link / mechanisms in use between services |
+| `serviceLinkCoverage` | HTTP calls, queue messages, gRPC stubs and GraphQL operations linked to the repo that answers / all of them, without calls to outside hosts and to the repo itself |
+| `edgeResolutionCoverage` | Calls to the repos' own code that were linked / all such calls; library calls are not counted — **must** be reported blended AND per-language (see 2.1.1) |
 
 Any metric below 100% must come with a named reason (missing grammar, unresolvable mechanism,
 inaccessible repo, dominant `type-alias` bucket after applying the 2.1.1 heuristics) in `stats.gaps`
